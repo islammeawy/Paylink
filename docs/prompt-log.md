@@ -1,0 +1,36 @@
+# PayLink Prompt Engineering Log
+**Project:** PayLink Utility Bill-Payment and Digital Wallet Backend  
+**Document Version:** 1.0.0 (Phase 1 Deliverable)  
+**Maintained by:** All Team Members (Phase 1 Lead: Student 1)  
+
+---
+
+## Overview
+As mandated by Section 5 of the PayLink Project Brief, all team members document interactions with AI systems across requirements, design, code, tests, refactoring, pipeline files, and Architecture Decision Records (ADRs). In accordance with the grading criteria, entries transparently record rejected or corrected suggestions alongside accepted prompts.
+
+The grading rubric emphasizes engineering judgment: *identifying and correcting AI hallucinations, architectural anti-patterns, and regulatory violations earns full credit.*
+
+---
+
+## Prompt Log Table
+
+| Date | Author | Stage | Tool and model | Prompt | Summary of answer | Verdict (accepted, fixed, rejected) and why |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 2026-11-22 | Student 1 | Requirements | Antigravity (Gemini 3.8 Flash) | `Act as a senior fintech requirements engineer. Summarize the PayLink problem statement, key stakeholders, and define the system boundaries for a bill-payment aggregator in Egypt handling utility billers (ElectroCo, AquaCo, TopUpNet, NetCo) and wallet transactions.` | Provided a structured summary of the Egyptian utility payment market, identified primary actors (Customer, Agent, Biller, Support, Admin, Auditor), and established clear in-scope and out-of-scope boundaries. | **Accepted:** Output was accurate, comprehensive, and adhered closely to the brief's contextual framing. Minor phrasing refinements made. |
+| 2026-11-22 | Student 1 | Requirements | Antigravity (Gemini 3.8 Flash) | `Design the wallet balance data model and transaction mechanism for PayLink. Provide user stories and acceptance criteria for how customer balances should be updated upon top-ups and bill payments.` | Suggested a `wallets` table with a mutable `current_balance` column of type `FLOAT`. For payments, suggested running `UPDATE wallets SET current_balance = current_balance - :amount` inside a database transaction. | **Rejected:** Fatal fintech anti-pattern. Floating-point types introduce precision loss in monetary calculations (violates BR-11). Directly updating a balance column destroys auditability and violates FR-5, which mandates that balances must be mathematically derived from an append-only double-entry ledger. |
+| 2026-11-22 | Student 1 | Requirements | Antigravity (Gemini 3.8 Flash) | `Refined Prompt: We are building a bank-grade digital wallet under Egyptian financial compliance. Re-specify the wallet and ledger requirements: 1) Prohibit floating point, mandate DECIMAL(18,4) exact fixed-point arithmetic; 2) Enforce an immutable double-entry ledger (FR-5); 3) Separate available_balance from held_balance; 4) Write acceptance criteria in Given/When/Then for US-03, US-04, and US-05.` | Delivered a dual-balance specification (`available_balance` and `held_balance`) where all balance adjustments emit balanced double-entry ledger records (debit and credit legs equaling zero). Included Gherkin scenarios for deposit, inquiry, and audit parity. | **Accepted & Improved:** Refined prompt properly aligned the system with Section 2.3 and 2.6 requirements, ensuring zero balance drift and exact precision. |
+| 2026-11-22 | Student 1 | Requirements | Antigravity (Gemini 3.8 Flash) | `Define the payment lifecycle state machine and user stories for bill payment initiation and failure handling (FR-9, FR-11, FR-12, FR-13). How should the system handle a biller request that takes longer than 10 seconds?` | Outlined states: `Pending`, `Processing`, `Success`, `Failed`. For requests exceeding 10 seconds, suggested catching the timeout exception, immediately releasing the held funds back to the user's available balance, and marking the status `TimedOut`. | **Rejected & Corrected:** Critical flaw. The AI invented its own states (`Pending`, `Processing`, `Success`) instead of the mandatory states specified in Section 2.5 (`Initiated`, `FundsHeld`, `SentToBiller`, `Completed`, `Failed`, `Unknown`, `Refunded`, `Rejected`). Crucially, auto-refunding upon a 10s timeout creates a catastrophic double-credit vulnerability if the slow biller completes the charge. The brief explicitly states: *"A payment in Unknown is never refunded automatically: money is only returned once the system is sure the biller did not receive it."* |
+| 2026-11-22 | Student 1 | Requirements | Antigravity (Gemini 3.8 Flash) | `Refined Prompt: Rewrite the payment lifecycle user stories (US-11, US-12, US-13, US-14) strictly adhering to Section 2.5. Mandate the exact states: Initiated, FundsHeld, SentToBiller, Completed, Failed, Unknown, Refunded, Rejected. Detail that a 10s biller timeout transitions to Unknown and keeps customer funds in held_balance until resolved by the 3-phase retry policy (1m, 5m, 15m) or nightly reconciliation. Write Gherkin acceptance criteria.` | Generated rigorous user stories (US-11 through US-14) matching Section 2.5 state machine rules. Correctly specified that funds stay in `held_balance` during `Unknown` state, with zero automated refund until external confirmation is verified. | **Accepted:** Perfectly captures Hard Case #2, Hard Case #3, and Hard Case #4 with robust financial controls. |
+| 2026-11-22 | Student 1 | Requirements | Antigravity (Gemini 3.8 Flash) | `Specify User Story US-10 for Idempotency handling (FR-10, Hard Case #1). Provide acceptance criteria in Given/When/Then addressing client network retries, concurrent duplicate requests, and key reuse with conflicting payloads.` | Provided comprehensive acceptance criteria for `Idempotency-Key` header processing: caching successful responses for identical keys, atomic distributed locking for concurrent requests with the same key, and HTTP 409 Conflict rejection for mismatched request payloads. | **Accepted:** Thoroughly covers Hard Case #1 and guarantees zero duplicate bill payments. |
+| 2026-11-22 | Student 1 | Requirements | Antigravity (Gemini 3.8 Flash) | `Formulate the Non-Functional Requirements (NFR) section for Phase 1 based on Section 3.3. Define measurable targets, measurement tooling, and pass/fail thresholds for Correctness, Performance, Resilience, Modifiability, Auditability, and Testability.` | Generated a structured NFR matrix with quantitative metrics (e.g., 100 payments/sec sustained for 1 minute, p95 latency <= 500 ms, 0 double charges under concurrency, >= 70% domain logic coverage in CI). | **Accepted:** Fully compliant with Section 3.3 criteria and ready for automated testing. |
+
+---
+
+## Guidelines for Subsequent Team Entries (Students 2, 3, and 4)
+When adding prompt entries for your respective sections:
+1. Include the exact prompt or a faithful representation of the prompt input.
+2. Summarize what the AI initially returned.
+3. Be explicit in the **Verdict** column:
+   - If the AI was correct, mark **Accepted**.
+   - If the AI made errors (missed business rules, wrong diagram notation, weak tests), mark **Fixed** or **Rejected** and explain *why*.
+4. Ensure at least 5 total entries per phase with at least 2 demonstrating iterative improvement from an initial flawed response.

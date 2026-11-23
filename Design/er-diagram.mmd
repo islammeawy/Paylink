@@ -1,0 +1,199 @@
+erDiagram
+    USERS ||--|| WALLETS : "owns"
+    USERS ||--o{ PAYMENTS : "initiates"
+    USERS ||--o{ IDEMPOTENCY_KEYS : "owns"
+    USERS ||--o{ BILL_INQUIRIES : "inquires"
+    USERS ||--o{ SYSTEM_CONFIGS : "updates"
+    
+    WALLETS ||--o{ LEDGER_ENTRIES : "contains"
+    
+    PAYMENTS ||--o{ LEDGER_TRANSACTIONS : "generates"
+    LEDGER_TRANSACTIONS ||--|{ LEDGER_ENTRIES : "balances"
+    
+    PAYMENTS ||--o{ PAYMENT_STATE_HISTORY : "tracks"
+    PAYMENTS ||--o| REFUND_REQUESTS : "can have"
+    PAYMENTS ||--o{ NOTIFICATION_LOGS : "triggers"
+    BILL_INQUIRIES ||--o| PAYMENTS : "locks_fee_for"
+    
+    BILLERS ||--|{ BILLER_SERVICES : "provides"
+    BILLER_SERVICES ||--o{ PAYMENTS : "targeted_by"
+    BILLER_SERVICES ||--o{ FEE_CONFIGURATIONS : "configured_with"
+    BILLER_SERVICES ||--o{ BILL_INQUIRIES : "subject_of"
+    
+    BILLERS ||--o{ SETTLEMENT_FILES : "submits"
+    SETTLEMENT_FILES ||--o{ SETTLEMENT_RECORDS : "contains"
+
+    USERS {
+        uuid id PK
+        string phone_number UK
+        string full_name
+        string national_id
+        string tier
+        string status
+        string role
+        timestamp blocked_until
+        timestamp created_at
+    }
+
+    WALLETS {
+        uuid id PK
+        uuid user_id FK
+        decimal available_balance
+        decimal held_balance
+        string currency
+        timestamp updated_at
+    }
+
+    LEDGER_TRANSACTIONS {
+        uuid id PK
+        uuid payment_id FK
+        string transaction_type
+        timestamp created_at
+    }
+
+    LEDGER_ENTRIES {
+        uuid id PK
+        uuid transaction_id FK
+        uuid wallet_id FK
+        string account_type
+        string direction
+        decimal amount
+        string entry_type
+        timestamp created_at
+    }
+
+    PAYMENTS {
+        uuid id PK
+        string idempotency_key
+        uuid customer_id FK
+        uuid agent_id FK
+        uuid service_id FK
+        uuid inquiry_id FK
+        decimal bill_amount
+        decimal fee_amount
+        decimal total_amount
+        string state
+        string biller_reference
+        timestamp created_at
+        timestamp updated_at
+    }
+
+    PAYMENT_STATE_HISTORY {
+        uuid id PK
+        uuid payment_id FK
+        string from_state
+        string to_state
+        string cause
+        string actor
+        timestamp created_at
+    }
+
+    BILL_INQUIRIES {
+        uuid id PK
+        uuid customer_id FK
+        uuid service_id FK
+        string bill_reference
+        decimal bill_amount
+        decimal fee_amount
+        decimal total_amount
+        timestamp expires_at
+        timestamp created_at
+    }
+
+    IDEMPOTENCY_KEYS {
+        string idem_key PK
+        uuid customer_id PK,FK
+        string request_hash
+        text response_payload
+        timestamp expires_at
+    }
+
+    BILLERS {
+        uuid id PK
+        string code UK
+        string name
+        string protocol
+        boolean is_active
+    }
+
+    BILLER_SERVICES {
+        uuid id PK
+        uuid biller_id FK
+        string service_name
+        string validation_pattern
+        boolean is_active
+    }
+
+    FEE_CONFIGURATIONS {
+        uuid id PK
+        uuid biller_service_id FK
+        string fee_type
+        decimal fixed_amount
+        decimal percentage_rate
+        decimal min_amount
+        decimal tier_threshold
+        decimal fee_above_threshold
+        timestamp promo_start_date
+        timestamp promo_end_date
+    }
+
+    SYSTEM_CONFIGS {
+        string config_key PK
+        string config_value
+        string description
+        uuid updated_by FK
+        timestamp updated_at
+    }
+
+    AUDIT_LOGS {
+        uuid id PK
+        string actor_id
+        string actor_role
+        string action
+        string target_entity
+        string reference_id
+        string old_value
+        string new_value
+        string reason
+        string payload_hash
+        timestamp created_at
+    }
+
+    REFUND_REQUESTS {
+        uuid id PK
+        uuid payment_id FK
+        uuid requested_by FK
+        decimal refund_amount
+        string status
+        text reason
+        uuid reviewed_by FK
+        timestamp created_at
+    }
+
+    SETTLEMENT_FILES {
+        uuid id PK
+        uuid biller_id FK
+        date settlement_date
+        int total_records
+        string status
+        timestamp uploaded_at
+    }
+
+    SETTLEMENT_RECORDS {
+        uuid id PK
+        uuid settlement_file_id FK
+        string biller_reference
+        decimal amount
+        string reported_status
+        string match_status
+    }
+
+    NOTIFICATION_LOGS {
+        uuid id PK
+        uuid payment_id FK
+        string channel
+        string destination
+        string status
+        int retry_count
+        timestamp sent_at
+    }

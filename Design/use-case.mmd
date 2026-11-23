@@ -1,0 +1,114 @@
+flowchart LR
+    %% Actors Layer
+    subgraph Actors ["System Actors"]
+        Customer["👤 Retail Customer"]
+        Agent["🏪 Retail Agent"]
+        Admin["⚙️ System Administrator"]
+        Support["🎧 Support Staff"]
+        Auditor["🔍 Compliance Auditor"]
+        Biller["🏢 Upstream Biller<br/>(ElectroCo / AquaCo / TopUpNet)"]
+        SmsPush["📨 SMS / Push Provider"]
+        Scheduler["⏱️ Background Engine<br/>(Scheduler / Workers)"]
+    end
+
+    %% Actor Specialization
+    Agent -.->|Specializes| Customer
+
+    %% System Boundary
+    subgraph PayLink ["PayLink Platform Boundary"]
+
+        %% Subsystem 1: Accounts & Wallets
+        subgraph Sub_Account ["1. Accounts and Wallets"]
+            UC1(["Register Account (US-01)"])
+            UC2(["Upgrade to Verified Tier (US-02)"])
+            UC3(["View Balance and History (US-03)"])
+            UC4(["Top-Up Wallet via Card (US-04)"])
+            UC26(["Cash Top-Up for Customer (US-04)"])
+        end
+
+        %% Subsystem 2: Catalog & Inquiry
+        subgraph Sub_Catalog ["2. Catalog and Inquiry"]
+            UC5(["Browse Biller Catalog (US-07)"])
+            UC6(["Inquire Bill Debt and Fees (US-08)"])
+        end
+
+        %% Subsystem 3: Payment Processing
+        subgraph Sub_Payment ["3. Core Payment Processing"]
+            UC7(["Pay Utility Bill (US-09)"])
+            UC8(["Agent Assisted Payment (US-18)"])
+            UC9(["Enforce Idempotency (US-10)"])
+            UC10(["Validate Fraud and Limits (US-19, US-20)"])
+            UC11(["Pre-Authorize Hold Funds (US-12)"])
+            UC12(["Dispatch Biller Adapter (US-15)"])
+            UC13(["Release Hold on Failure (US-13)"])
+            UC14(["Process Async Callback (US-16)"])
+            UC23(["Retry Unknown Payment 1m/5m/15m (US-14)"])
+            UC24(["Send SMS and Push Notifications (US-23)"])
+        end
+
+        %% Subsystem 4: Support Operations
+        subgraph Sub_Support ["4. Support Operations"]
+            UC15(["Search Payment History (US-21)"])
+            UC16(["Block or Unblock Account (US-22)"])
+            UC17(["Request Refund (US-27)"])
+            UC18(["Approve or Reject Refund (US-27)"])
+        end
+
+        %% Subsystem 5: Administration, Audit & Reconciliation
+        subgraph Sub_Admin ["5. Administration, Audit and Reconciliation"]
+            UC19(["Manage Billers and Services (US-06)"])
+            UC20(["Configure Runtime Fees and Limits (US-24)"])
+            UC21(["Run Nightly Reconciliation (US-26)"])
+            UC22(["View Daily Statistics (US-28)"])
+            UC25(["Record and View Audit Log (US-25)"])
+        end
+
+    end
+
+    %% Customer Associations
+    Customer --> UC1
+    Customer --> UC2
+    Customer --> UC3
+    Customer --> UC4
+    Customer --> UC5
+    Customer --> UC6
+    Customer --> UC7
+    Customer --> UC17
+
+    %% Agent Associations
+    Agent --> UC8
+    Agent --> UC26
+
+    %% Support Staff Associations
+    Support --> UC15
+    Support --> UC16
+    Support --> UC18
+
+    %% Administrator Associations
+    Admin --> UC19
+    Admin --> UC20
+    Admin --> UC22
+    Admin --> UC25
+
+    %% Auditor Associations
+    Auditor --> UC25
+
+    %% Biller & External Provider Associations
+    Biller --> UC14
+    Biller --> UC21
+    SmsPush <-- UC24
+
+    %% Background Engine Associations
+    Scheduler --> UC21
+    Scheduler --> UC23
+
+    %% Include Relationships (Mandatory Pipeline Steps)
+    UC7 -.->|"«include»"| UC9
+    UC7 -.->|"«include»"| UC10
+    UC7 -.->|"«include»"| UC11
+    UC7 -.->|"«include»"| UC12
+    UC7 -.->|"«include»"| UC24
+    UC8 -.->|"«include»"| UC7
+
+    %% Extend Relationship (Conditional on Failure)
+    UC13 -.->|"«extend»<br/>on biller failure"| UC7

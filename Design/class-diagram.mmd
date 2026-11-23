@@ -1,0 +1,294 @@
+classDiagram
+    %% Core Domain Entities
+    class User {
+        +UUID id
+        +String phoneNumber
+        +String fullName
+        +String nationalId
+        +UserTier tier
+        +UserStatus status
+        +UserRole role
+        +DateTime blockedUntil
+        +DateTime createdAt
+        +upgradeToVerified(nationalId: String)
+        +block(reason: String)
+        +unblock()
+        +isBlocked() Boolean
+    }
+
+    class Wallet {
+        +UUID id
+        +UUID userId
+        +Decimal availableBalance
+        +Decimal heldBalance
+        +String currency
+        +holdFunds(amount: Decimal) Boolean
+        +releaseHold(amount: Decimal)
+        +chargeHeldFunds(amount: Decimal)
+        +credit(amount: Decimal)
+    }
+
+    %% Double-Entry Ledger Subsystem
+    class LedgerTransaction {
+        +UUID id
+        +UUID paymentId
+        +String transactionType
+        +DateTime createdAt
+    }
+
+    class LedgerEntry {
+        +UUID id
+        +UUID transactionId
+        +UUID walletId
+        +String accountType
+        +EntryDirection direction
+        +Decimal amount
+        +String entryType
+        +DateTime createdAt
+    }
+
+    %% Payment Core & State Transitions
+    class Payment {
+        +UUID id
+        +String idempotencyKey
+        +UUID customerId
+        +UUID agentId
+        +UUID serviceId
+        +UUID inquiryId
+        +Decimal billAmount
+        +Decimal feeAmount
+        +Decimal totalAmount
+        +PaymentState state
+        +String billerReference
+        +DateTime createdAt
+        +transitionTo(newState: PaymentState, cause: String, actor: String)
+    }
+
+    class StateTransition {
+        +UUID id
+        +UUID paymentId
+        +PaymentState fromState
+        +PaymentState toState
+        +String cause
+        +String actor
+        +DateTime createdAt
+    }
+
+    class PaymentStateMachine {
+        +canTransition(fromState: PaymentState, toState: PaymentState) Boolean
+        +validateTransition(fromState: PaymentState, toState: PaymentState)
+    }
+
+    class BillInquiry {
+        +UUID id
+        +UUID customerId
+        +UUID serviceId
+        +String billReference
+        +Decimal billAmount
+        +Decimal feeAmount
+        +Decimal totalAmount
+        +DateTime expiresAt
+        +DateTime createdAt
+        +isExpired() Boolean
+    }
+
+    class IdempotencyRecord {
+        +String idempotencyKey
+        +UUID customerId
+        +String requestPayloadHash
+        +String responseBody
+        +DateTime expiresAt
+        +isValid(hash: String) Boolean
+    }
+
+    %% Biller Subsystem & Adapter / Factory Patterns
+    class Biller {
+        +UUID id
+        +String code
+        +String name
+        +BillerProtocol protocol
+        +Boolean isActive
+    }
+
+    class BillerService {
+        +UUID id
+        +UUID billerId
+        +String serviceName
+        +String validationPattern
+        +Boolean isActive
+        +validateInput(reference: String) Boolean
+    }
+
+    class BillerAdapterFactory {
+        +getAdapter(biller: Biller) BillerAdapter
+    }
+
+    class BillerAdapter {
+        <<interface>>
+        +inquire(billReference: String) InquiryResult
+        +pay(paymentRequest: PaymentRequest) PaymentResult
+        +queryStatus(paymentReference: String) PaymentResult
+    }
+
+    class ElectroCoAdapter {
+        +inquire()
+        +pay()
+        +queryStatus()
+    }
+    class AquaCoAdapter {
+        +inquire()
+        +pay()
+        +queryStatus()
+    }
+    class TopUpNetAdapter {
+        +inquire()
+        +pay()
+        +queryStatus()
+        +handleCallback(payload: JSON)
+    }
+
+    BillerAdapter <|.. ElectroCoAdapter
+    BillerAdapter <|.. AquaCoAdapter
+    BillerAdapter <|.. TopUpNetAdapter
+    BillerAdapterFactory ..> BillerAdapter : creates
+
+    %% Operations, Configuration, Audit & Disputes
+    class SystemConfig {
+        +String configKey
+        +String configValue
+        +String description
+        +UUID updatedBy
+        +DateTime updatedAt
+        +getInt() Int
+        +getDecimal() Decimal
+    }
+
+    class FeeConfiguration {
+        +UUID id
+        +UUID billerServiceId
+        +String feeType
+        +Decimal fixedAmount
+        +Decimal percentageRate
+        +Decimal minAmount
+        +Decimal tierThreshold
+        +Decimal feeAboveThreshold
+        +DateTime promoStartDate
+        +DateTime promoEndDate
+        +calculateFee(amount: Decimal) Decimal
+    }
+
+    class AuditLog {
+        +UUID id
+        +String actorId
+        +String actorRole
+        +String action
+        +String targetEntity
+        +String referenceId
+        +String oldValue
+        +String newValue
+        +String reason
+        +String payloadHash
+        +DateTime timestamp
+    }
+
+    class RefundRequest {
+        +UUID id
+        +UUID paymentId
+        +UUID requestedBy
+        +Decimal refundAmount
+        +RefundStatus status
+        +String reason
+        +UUID reviewedBy
+        +approve(adminId: UUID)
+        +reject(adminId: UUID, reason: String)
+    }
+
+    class SettlementFile {
+        +UUID id
+        +UUID billerId
+        +Date settlementDate
+        +Int totalRecords
+        +SettlementStatus status
+        +reconcile()
+    }
+
+    class SettlementRecord {
+        +UUID id
+        +UUID settlementFileId
+        +String billerReference
+        +Decimal amount
+        +String reportedStatus
+        +String matchStatus
+    }
+
+    class NotificationLog {
+        +UUID id
+        +UUID paymentId
+        +String channel
+        +String destination
+        +NotificationStatus status
+        +Int retryCount
+        +DateTime sentAt
+    }
+
+    %% Enumerations
+    class PaymentState {
+        <<enumeration>>
+        Initiated
+        FundsHeld
+        SentToBiller
+        Completed
+        Failed
+        Unknown
+        Refunded
+        Rejected
+    }
+
+    class UserTier {
+        <<enumeration>>
+        BASIC
+        VERIFIED
+    }
+
+    class UserStatus {
+        <<enumeration>>
+        ACTIVE
+        BLOCKED
+    }
+
+    class UserRole {
+        <<enumeration>>
+        CUSTOMER
+        AGENT
+        SUPPORT
+        ADMIN
+    }
+
+    class NotificationStatus {
+        <<enumeration>>
+        SENT
+        RETRYING
+        UNDELIVERED
+    }
+
+    %% Domain Associations & Cardinality
+    User "1" *-- "1" Wallet : owns
+    User "1" -- "0..*" Payment : initiates
+    Wallet "1" -- "0..*" LedgerEntry : tracks
+    Payment "1" -- "0..*" LedgerTransaction : generates
+    LedgerTransaction "1" *-- "2..*" LedgerEntry : consists_of
+    Payment "1" *-- "0..*" StateTransition : records
+    Payment "1" -- "1" PaymentState : has
+    Payment ..> PaymentStateMachine : validates_via
+    User "1" -- "1" UserTier : classified_by
+    User "1" -- "1" UserStatus : governed_by
+    User "1" -- "1" UserRole : authorized_as
+    Biller "1" *-- "1..*" BillerService : offers
+    BillerService "1" -- "1" FeeConfiguration : configured_with
+    Payment --> BillerService : targets
+    Payment --> BillInquiry : binds_quoted_fee
+    Biller --> BillerAdapter : uses
+    Payment "1" -- "0..1" RefundRequest : subject_to
+    Payment "1" -- "0..*" NotificationLog : triggers
+    Biller "1" -- "0..*" SettlementFile : submits
+    SettlementFile "1" *-- "1..*" SettlementRecord : contains

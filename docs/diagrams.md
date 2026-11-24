@@ -13,12 +13,12 @@
 6. Payment State Diagram (Lifecycle & Transition Engine)  
 **Diagram Tooling:** Mermaid (Direct GitHub Markdown Rendering + Standalone `.mmd` Source Files)  
 **Standalone Source Links:**  
-- [use-case.mmd](file:///e:/Uni/advanced%20software%20engineering/assigment/Paylink/Design/use-case.mmd) (`Design/use-case.mmd`)  
-- [class-diagram.mmd](file:///e:/Uni/advanced%20software%20engineering/assigment/Paylink/Design/class-diagram.mmd) (`Design/class-diagram.mmd`)  
-- [er-diagram.mmd](file:///e:/Uni/advanced%20software%20engineering/assigment/Paylink/Design/er-diagram.mmd) (`Design/er-diagram.mmd`)  
-- [sequence-payment.mmd](file:///e:/Uni/advanced%20software%20engineering/assigment/Paylink/Design/sequence-payment.mmd) (`Design/sequence-payment.mmd`)  
-- [sequence-refund.mmd](file:///e:/Uni/advanced%20software%20engineering/assigment/Paylink/Design/sequence-refund.mmd) (`Design/sequence-refund.mmd`)  
-- [payment-state.mmd](file:///e:/Uni/advanced%20software%20engineering/assigment/Paylink/Design/payment-state.mmd) (`Design/payment-state.mmd`)  
+- [use-case.mmd](file:///e:/Uni/advanced%20software%20engineering/assigment/Paylink/docs/design/use-case.mmd) (`docs/design/use-case.mmd`)  
+- [class-diagram.mmd](file:///e:/Uni/advanced%20software%20engineering/assigment/Paylink/docs/design/class-diagram.mmd) (`docs/design/class-diagram.mmd`)  
+- [er-diagram.mmd](file:///e:/Uni/advanced%20software%20engineering/assigment/Paylink/docs/design/er-diagram.mmd) (`docs/design/er-diagram.mmd`)  
+- [sequence-payment.mmd](file:///e:/Uni/advanced%20software%20engineering/assigment/Paylink/docs/design/sequence-payment.mmd) (`docs/design/sequence-payment.mmd`)  
+- [sequence-refund.mmd](file:///e:/Uni/advanced%20software%20engineering/assigment/Paylink/docs/design/sequence-refund.mmd) (`docs/design/sequence-refund.mmd`)  
+- [payment-state.mmd](file:///e:/Uni/advanced%20software%20engineering/assigment/Paylink/docs/design/payment-state.mmd) (`docs/design/payment-state.mmd`)  
 
 ---
 

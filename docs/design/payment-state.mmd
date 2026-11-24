@@ -1,69 +1,58 @@
 stateDiagram-v2
     direction TB
 
-    [*] --> Initiated : Customer submits payment request (POST /api/v1/payments)
+    [*] --> Initiated : Customer submits payment request
 
-    state Initiated {
-        description: Initial transient state upon idempotency lock validation.
-    }
+    Initiated : Initiated
+    Initiated : Transient state after the idempotency lock is acquired
 
-    state FundsHeld {
-        description: Pre-authorization hold. Funds moved from available_balance to held_balance.
-    }
+    FundsHeld : FundsHeld
+    FundsHeld : Funds moved from available to held balance
 
-    state Rejected {
-        description: Terminal state. Request rejected prior to biller call. Zero balance change.
-    }
+    Rejected : Rejected (final)
+    Rejected : Refused before any biller call, no balance change
 
-    state SentToBiller {
-        description: In-flight state. Request dispatched to upstream utility adapter.
-    }
+    SentToBiller : SentToBiller
+    SentToBiller : Request dispatched to the biller adapter
 
-    state Completed {
-        description: Terminal state. Biller confirmed payment. Held funds charged, fee & commission booked.
-    }
+    Completed : Completed (final)
+    Completed : Biller confirmed, held funds charged, fee and commission booked
 
-    state Failed {
-        description: Non-terminal state. Biller explicitly refused or failed. Triggers immediate hold release.
-    }
+    Failed : Failed
+    Failed : Biller refused, hold must be released
 
-    state Unknown {
-        description: Ambiguous state. Biller timed out (> 10s). Funds STAY HELD. No auto-refund.
-    }
+    Unknown : Unknown
+    Unknown : Biller timed out, funds stay held, no automatic refund
 
-    state Refunded {
-        description: Terminal state. Held funds fully released back to customer available_balance.
-    }
+    Refunded : Refunded (final)
+    Refunded : Held funds released back to available balance
 
-    %% State Transitions (Strictly per Section 2.5 of Brief)
-    Initiated --> FundsHeld : Fraud checks pass AND wallet has enough funds
-    Initiated --> Rejected : Fraud check fails OR funds are insufficient
+    %% Transitions exactly as in Section 2.5 of the brief
+    Initiated --> FundsHeld : Fraud checks pass and wallet has enough funds
+    Initiated --> Rejected : Fraud check fails or funds are insufficient
 
-    FundsHeld --> SentToBiller : Request sent to biller adapter
+    FundsHeld --> SentToBiller : Request sent to biller
 
-    SentToBiller --> Completed : Biller confirms (synchronous success)
-    SentToBiller --> Failed : Biller refuses / business error
-    SentToBiller --> Unknown : No answer within timeout (> 10s)
+    SentToBiller --> Completed : Biller confirms
+    SentToBiller --> Failed : Biller refuses
+    SentToBiller --> Unknown : No answer within the timeout
 
-    Unknown --> Completed : Biller later confirms (callback, retry 1m/5m/15m, or settlement file)
-    Unknown --> Failed : Biller later refuses, OR reconciliation finds no payment
+    Unknown --> Completed : Biller later confirms (callback, retry or settlement file)
+    Unknown --> Failed : Biller later refuses, or reconciliation finds no payment
 
-    Failed --> Refunded : Hold released to the wallet (available balance restored)
+    Failed --> Refunded : Hold released to the wallet
 
-    %% Terminal States Termination
-    Rejected --> [*] : [FINAL]
-    Completed --> [*] : [FINAL]
-    Refunded --> [*] : [FINAL]
+    Rejected --> [*]
+    Completed --> [*]
+    Refunded --> [*]
 
     note right of Unknown
-        CRITICAL FINANCIAL INVARIANT (Section 2.5):
-        A payment in Unknown is NEVER refunded automatically.
-        Money is only returned once the system is certain
-        the biller did not receive it (transitions via Failed).
+        A payment in Unknown is never refunded automatically.
+        Money returns only when the system is sure the biller
+        did not receive it, and only through Failed.
     end note
 
     note left of FundsHeld
-        TWO-PHASE COMMIT:
-        Available balance is decremented and Held balance
-        incremented before network I/O begins.
+        The hold happens before any call to the biller,
+        so the money is reserved before network I/O starts.
     end note

@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+venv/
+.env
+
+# Build and generated files
+bin/
+obj/
+dist/
+build/
+
+# IDE and editor files
+.vscode/
+.idea/
+*.suo
+*.user
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+
+
+coverage/
+
+
+.DS_Store
+
+npm-debug.log

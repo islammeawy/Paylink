@@ -1,0 +1,118 @@
+sequenceDiagram
+    autonumber
+    actor Customer as 👤 Customer (Sara)
+    participant API as 🌐 Payment API<br/>(PaymentController)
+    participant Idemp as 🛡️ Idempotency<br/>Interceptor
+    participant Fraud as ⚖️ Fraud & Limit<br/>Service
+    participant State as 🔄 State Machine<br/>(PaymentState)
+    participant Wallet as 💳 Wallet Service<br/>(Dual Balance)
+    participant Ledger as 📜 Double-Entry<br/>Ledger
+    participant Factory as 🏭 Biller Adapter<br/>Factory
+    participant Adapter as 🔌 Biller Adapter<br/>(ElectroCoAdapter)
+    participant Biller as 🏢 Upstream Biller<br/>(ElectroCo Mock)
+    participant Notif as 📨 Notification<br/>Service (SMS/Push)
+
+    %% Phase 1: Bill Inquiry & Fee Preview
+    rect rgb(240, 245, 255)
+        Note over Customer, Biller: Phase 1: Bill Inquiry & Fee Preview (Steps 2 & 3 of Brief)
+        Customer->>API: GET /api/v1/billers/electroco/inquire?meterNumber=123456
+        API->>Factory: getAdapter("ELECTROCO")
+        Factory-->>API: ElectroCoAdapter
+        API->>Adapter: inquire("123456")
+        Adapter->>Biller: POST /bills/inquire {meter: "123456"}
+        Biller-->>Adapter: 200 OK {billAmount: 350.00 EGP, status: "DUE"}
+        Adapter-->>API: InquiryResult (350.00 EGP)
+        API->>API: calculateFee(350.00 EGP) -> fixed 2.50 EGP (Total: 352.50 EGP)
+        API-->>Customer: 200 OK {inquiryId, billAmount: 350.00, fee: 2.50, total: 352.50}
+    end
+
+    %% Phase 2: Payment Submission & Fraud Pre-Flight
+    rect rgb(255, 250, 240)
+        Note over Customer, Notif: Phase 2: Payment Submission & Fraud Pre-Flight (Steps 1, 4 & 5)
+        Customer->>API: POST /api/v1/payments<br/>Header: Idempotency-Key: "idemp-sara-001"<br/>Body: {inquiryId, amount: 350.00, fee: 2.50}
+        API->>Idemp: checkAndLockKey("idemp-sara-001", customerId, payloadHash)
+        alt Repeated / Duplicate Request (Hard Case #1)
+            Idemp-->>API: Key exists (cached response)
+            API-->>Customer: 200 OK (Return original stored response)
+        end
+        Idemp-->>API: Key locked successfully
+
+        %% State Initiated
+        API->>State: createPayment(Initiated)
+        State-->>API: Payment created in 'Initiated' state
+
+        %% Fraud & Limit Checks
+        API->>Fraud: validatePayment(customerId, amount=352.50)
+        Note over Fraud: 1. Account status != BLOCKED<br/>2. Amount within [5, 10000] EGP<br/>3. Daily spending < 5,000 EGP (Basic)<br/>4. Velocity: <= 5 payments in 60s
+        alt Fraud / Limit Validation Fails
+            Fraud-->>API: Rejected (e.g., Velocity exceeded > 5 in 60s)
+            API->>State: transitionTo(Rejected, cause)
+            API->>Idemp: releaseLock()
+            API-->>Customer: 422 Unprocessable Entity {error: "Account blocked for 10m"}
+        end
+        Fraud-->>API: Validation Passed
+
+        %% Funds Holding
+        API->>Wallet: holdFunds(walletId, totalAmount=352.50)
+        alt Insufficient Available Balance (Hard Case #4)
+            Wallet-->>API: Insufficient balance
+            API->>State: transitionTo(Rejected, "Insufficient funds")
+            API->>Idemp: releaseLock()
+            API-->>Customer: 400 Bad Request {error: "Insufficient funds"}
+        end
+        Wallet->>Wallet: atomicReserve(available -= 352.50, held += 352.50)
+        Wallet-->>API: Funds held successfully
+        API->>State: transitionTo(FundsHeld, "Funds pre-authorized")
+    end
+
+    %% Phase 3: Biller Dispatch & Outcome Handling
+    rect rgb(240, 255, 240)
+        Note over Customer, Biller: Phase 3: Biller Dispatch & Outcome Execution (Steps 6 & 7)
+        API->>State: transitionTo(SentToBiller, "Calling ElectroCo")
+        API->>Factory: getAdapter("ELECTROCO")
+        Factory-->>API: ElectroCoAdapter
+        API->>Adapter: pay({paymentId, billRef: "123456", amount: 350.00})
+        Adapter->>Biller: POST /payments/pay {ref: "PL-9988", amount: 350.00}
+
+        alt Case A: Biller Confirms Immediately (Synchronous Success)
+            Biller-->>Adapter: 200 OK {status: "CONFIRMED", billerRef: "ELEC-7788"}
+            Adapter-->>API: PaymentResult.success("ELEC-7788")
+            API->>State: transitionTo(Completed, "Biller confirmed")
+
+            %% Finalize Balances & Ledger
+            API->>Wallet: chargeHeldFunds(walletId, 352.50)
+            Wallet->>Wallet: atomicDeductHeld(held -= 352.50)
+            API->>Ledger: recordTransaction(BILL_PAYMENT, entries)
+            Note over Ledger: Balanced Double-Entry:<br/>1. Debit Customer Held (352.50)<br/>2. Credit Biller Payable (350.00)<br/>3. Credit PayLink Fee Income (2.50)<br/>(If Agent: Credit Agent Wallet 1.00, Debit Fee 1.00)
+            Ledger-->>API: Ledger transaction committed
+
+            %% Notifications & Response
+            API->>Notif: sendReceipt(customerId, paymentId, status="SUCCESS")
+            Notif--)Customer: 📨 Push & SMS notification sent
+            API->>Idemp: cacheResponse("idemp-sara-001", 200, receipt)
+            API-->>Customer: 200 OK {paymentId, state: "Completed", billerRef: "ELEC-7788"}
+
+        else Case B: Biller Timeout > 10 Seconds (Hard Case #2)
+            Note over Adapter, Biller: No response within 10s timeout window
+            Adapter-->>API: TimeoutException (> 10s)
+            API->>State: transitionTo(Unknown, "Biller call timed out after 10s")
+            Note over State, Wallet: CRITICAL INVARIANT:<br/>Funds REMAIN HELD in held_balance.<br/>Zero automatic refund!
+            API->>Notif: notifyPending(customerId, "Payment in progress")
+            Notif--)Customer: 📨 SMS: "Payment submitted, awaiting biller confirmation"
+            API->>API: scheduleRetries(paymentId, [1m, 5m, 15m])
+            API-->>Customer: 202 Accepted {paymentId, state: "Unknown", message: "In progress"}
+
+        else Case C: Biller Rejects Payment (Hard Case #3)
+            Biller-->>Adapter: 400 Bad Request / Business Rejection
+            Adapter-->>API: PaymentResult.failed("ERR_INVALID_OR_PAID")
+            API->>State: transitionTo(Failed, "Biller rejected")
+            Note over API, Ledger: Enters Refund Workflow (sequence-refund)
+            API->>Wallet: releaseHold(walletId, 352.50)
+            Wallet->>Wallet: atomicRestore(held -= 352.50, available += 352.50)
+            API->>Ledger: recordHoldRelease(paymentId, 352.50)
+            API->>State: transitionTo(Refunded, "Hold released on refusal")
+            API->>Notif: sendFailureNotification(customerId, reason)
+            Notif--)Customer: 📨 SMS: "Payment failed: Bill already paid. Funds released."
+            API-->>Customer: 400 Bad Request {paymentId, state: "Refunded", error: "Biller rejected"}
+        end
+    end

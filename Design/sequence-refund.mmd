@@ -1,0 +1,65 @@
+sequenceDiagram
+    autonumber
+    actor Customer as 👤 Customer
+    participant Orch as ⚙️ Payment Orchestrator<br/>(PaymentService)
+    participant State as 🔄 State Machine<br/>(PaymentState)
+    participant Adapter as 🔌 Biller Adapter<br/>(AquaCoAdapter)
+    participant Biller as 🏢 Upstream Biller<br/>(AquaCo / Mock)
+    participant Wallet as 💳 Wallet Service<br/>(Dual Balance)
+    participant Ledger as 📜 Double-Entry<br/>Ledger Subsystem
+    participant Audit as 📋 Audit & History<br/>Logger
+    participant Notif as 📨 Notification<br/>Engine (SMS/Push)
+
+    Note over Customer, Notif: Scenario: AquaCo Rejects In-Flight Payment (Section 2.5 & Hard Case #3)
+
+    %% Step 1: Biller Rejection
+    rect rgb(255, 240, 240)
+        Note over Adapter, Biller: Step 1: Upstream Rejection Received
+        Adapter->>Biller: POST /soap/water/pay (billRef: "AQ-1002", amount: 450.00 EGP)
+        Biller-->>Adapter: SOAP Fault / 400 Error {code: "ERR_AMOUNT_EXCEEDS_BILL"}
+        Adapter-->>Orch: PaymentResult.refused("ERR_AMOUNT_EXCEEDS_BILL", "Payment exceeds bill amount")
+    end
+
+    %% Step 2: Payment State Transition to Failed
+    rect rgb(255, 245, 230)
+        Note over Orch, Audit: Step 2: Transition from SentToBiller to Failed
+        Orch->>State: validateAndTransition(paymentId, from: SentToBiller, to: Failed)
+        State-->>Orch: Transition Approved
+        Orch->>Audit: recordStateChange(paymentId, from: "SentToBiller", to: "Failed", cause: "AquaCo rejected: ERR_AMOUNT_EXCEEDS_BILL", actor: "SYSTEM")
+    end
+
+    %% Step 3: Immediate Hold Release (Failed -> Refunded)
+    rect rgb(240, 255, 245)
+        Note over Orch, Ledger: Step 3: Automated Hold Release & Ledger Balancing (Rule 2.5)
+        Orch->>State: validateAndTransition(paymentId, from: Failed, to: Refunded)
+        State-->>Orch: Transition Approved
+
+        %% Wallet Balance Restoration
+        Orch->>Wallet: releaseHold(walletId, heldAmount=452.50 EGP)
+        Note over Wallet: Atomic Balance Invariant:<br/>held_balance = held_balance - 452.50<br/>available_balance = available_balance + 452.50<br/>Total Wallet Net Delta = 0.00
+        Wallet-->>Orch: Hold released (Balances restored)
+
+        %% Double-Entry Ledger Recording
+        Orch->>Ledger: recordLedgerTransaction(transactionType: "HOLD_RELEASE", paymentId)
+        Note over Ledger: Balanced Double-Entry Journal:<br/>Leg 1: DEBIT Customer Available Funds (+452.50 EGP)<br/>Leg 2: CREDIT Customer Held Balance (-452.50 EGP)<br/>Net Accounting Balance: Σ Debits - Σ Credits = 0.0000
+        Ledger-->>Orch: Ledger entries committed & immutable
+
+        %% Audit Logging
+        Orch->>Audit: recordStateChange(paymentId, from: "Failed", to: "Refunded", cause: "Held funds released back to available balance", actor: "SYSTEM")
+        Orch->>Audit: recordMoneyMovement(actor: "SYSTEM", action: "RELEASE_HOLD", amount: 452.50, walletId)
+    end
+
+    %% Step 4: Customer Notification with Retry Resilience
+    rect rgb(240, 255, 245)
+        Note over Orch, Customer: Step 4: Customer Notification & Resilience (Hard Case #5)
+        Orch->>Notif: dispatchNotification(customerId, event: "PAYMENT_FAILED_REFUNDED", template: "AquaCo rejected: Bill amount exceeded. 452.50 EGP restored to wallet.")
+        
+        Notif->>Customer: 📨 Push Notification Delivered
+        Notif->>Notif: Attempt SMS Dispatch via Telco Provider
+        alt Primary SMS Delivery Fails (Telco Down - Hard Case #5)
+            Notif->>Notif: Log failure, schedule retry queue (attempts: 1/3)
+            Note over Notif: Retried up to 3 times with exponential backoff.<br/>If still failed: marked UNDELIVERED in NOTIFICATION_LOGS.<br/>Payment remains safely Refunded.
+        else SMS Delivered Successfully
+            Notif--)Customer: 📱 SMS: "PayLink: AquaCo bill payment failed. 452.50 EGP returned to your wallet balance."
+        end
+    end

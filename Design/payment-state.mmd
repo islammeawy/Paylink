@@ -1,0 +1,69 @@
+stateDiagram-v2
+    direction TB
+
+    [*] --> Initiated : Customer submits payment request (POST /api/v1/payments)
+
+    state Initiated {
+        description: Initial transient state upon idempotency lock validation.
+    }
+
+    state FundsHeld {
+        description: Pre-authorization hold. Funds moved from available_balance to held_balance.
+    }
+
+    state Rejected {
+        description: Terminal state. Request rejected prior to biller call. Zero balance change.
+    }
+
+    state SentToBiller {
+        description: In-flight state. Request dispatched to upstream utility adapter.
+    }
+
+    state Completed {
+        description: Terminal state. Biller confirmed payment. Held funds charged, fee & commission booked.
+    }
+
+    state Failed {
+        description: Non-terminal state. Biller explicitly refused or failed. Triggers immediate hold release.
+    }
+
+    state Unknown {
+        description: Ambiguous state. Biller timed out (> 10s). Funds STAY HELD. No auto-refund.
+    }
+
+    state Refunded {
+        description: Terminal state. Held funds fully released back to customer available_balance.
+    }
+
+    %% State Transitions (Strictly per Section 2.5 of Brief)
+    Initiated --> FundsHeld : Fraud checks pass AND wallet has enough funds
+    Initiated --> Rejected : Fraud check fails OR funds are insufficient
+
+    FundsHeld --> SentToBiller : Request sent to biller adapter
+
+    SentToBiller --> Completed : Biller confirms (synchronous success)
+    SentToBiller --> Failed : Biller refuses / business error
+    SentToBiller --> Unknown : No answer within timeout (> 10s)
+
+    Unknown --> Completed : Biller later confirms (callback, retry 1m/5m/15m, or settlement file)
+    Unknown --> Failed : Biller later refuses, OR reconciliation finds no payment
+
+    Failed --> Refunded : Hold released to the wallet (available balance restored)
+
+    %% Terminal States Termination
+    Rejected --> [*] : [FINAL]
+    Completed --> [*] : [FINAL]
+    Refunded --> [*] : [FINAL]
+
+    note right of Unknown
+        CRITICAL FINANCIAL INVARIANT (Section 2.5):
+        A payment in Unknown is NEVER refunded automatically.
+        Money is only returned once the system is certain
+        the biller did not receive it (transitions via Failed).
+    end note
+
+    note left of FundsHeld
+        TWO-PHASE COMMIT:
+        Available balance is decremented and Held balance
+        incremented before network I/O begins.
+    end note

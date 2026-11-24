@@ -1,242 +1,137 @@
-📨 Notification
-Service
-🏢 ElectroCo
-(Mock)
-🔌 ElectroCo
-Adapter
-🏭 Biller Adapter
-Factory
-📋 Audit Log
-📜 Double-Entry
-Ledger
-💳 Wallet Service
-(Available + Held)
-🔄 State Machine
-(PaymentState)
-⚖️ Fraud Chain
-(Limits + Velocity)
-🧮 Fees Service
-(Strategy)
-🛡️ Idempotency
-Store
-⚙️ Payment Service
-(Orchestrator)
-📨 Notification
-Service
-🏢 ElectroCo
-(Mock)
-🔌 ElectroCo
-Adapter
-🏭 Biller Adapter
-Factory
-📋 Audit Log
-📜 Double-Entry
-Ledger
-💳 Wallet Service
-(Available + Held)
-🔄 State Machine
-(PaymentState)
-⚖️ Fraud Chain
-(Limits + Velocity)
-🧮 Fees Service
-(Strategy)
-🛡️ Idempotency
-Store
-⚙️ Payment Service
-(Orchestrator)
-Part 1 - Bill inquiry and fee preview
-Part 2 - Submission, idempotency, fraud checks, fund hold
-Server reads amount and fee from the saved inquiry.
-Values sent by the client are never trusted.
-Atomic insert on a unique key
-break
-[Same key and same payload (hard case 1)]
-break
-[Same key but different payload]
-Chain of rules:
-1. Account is not BLOCKED
-2. Amount between 5 and 10000 EGP
-3. Daily total within limit (basic 5000, verified 30000)
-4. Velocity: more than 5 payments in 60s blocks account for 10 min
-break
-[A fraud or limit rule fails]
-break
-[Insufficient available balance (hard case 4)]
-available -= 352.50 and held += 352.50
-Part 3 - Biller call and outcome
-held -= 352.50
-Balanced entries:
-Dr Customer Held 352.50
-Cr Biller Payable 350.00
-Cr Fee Income 2.50
-opt
-[Payment made at an agent terminal]
-Capture, ledger entries and the Completed transition
-commit in one database transaction
-A notification failure never affects the payment (hard case 5)
-No response within the 10s timeout
-Funds stay held. No automatic refund.
-Later: a confirmation leads to Completed (as in Case A).
-A refusal or no payment found leads to Failed then Refunded (see Refund diagram).
-If all 3 retries get no answer, the payment waits for reconciliation.
-Refund flow, detailed in the Refund diagram
-alt
-[Case A - Biller confirms (synchronous success)]
-[Case B - No answer within 10 seconds (hard case 2)]
-[Case C - Biller refuses (hard case 3)]
-👤 Customer (Sara)
-GET /api/v1/billers/electroco/inquire?meterNumber=123456
-1
-getAdapter("ELECTROCO")
-2
-ElectroCoAdapter
-3
-inquire("123456")
-4
-POST /bills/inquire {meter: "123456"}
-5
-200 OK {billAmount: 350.00, status: "DUE"}
-6
-InquiryResult(350.00 EGP)
-7
-calculateFee("ELECTROCO", 350.00)
-8
-fee = 2.50 EGP (fixed rule from configuration, no promotion active)
-9
-save inquiry (inquiryId, amount 350.00, fee 2.50)
-10
-200 OK {inquiryId, billAmount: 350.00, fee: 2.50, total: 352.50}
-11
-POST /api/v1/payments {inquiryId}
-Header: Idempotency-Key: idemp-sara-001
-12
-acquire(key, customerId, payloadHash)
-13
-stored response (waits if first request is still running)
-14
-original status and body, no new payment
-15
-payload hash mismatch
-16
-422 IDEMPOTENCY_KEY_REUSED
-17
-new key, lock acquired
-18
-createPayment(PL-9988)
-19
-state = Initiated
-20
-validate(customerId, amount 350.00)
-21
-Rejected(reason)
-22
-transitionTo(Rejected, reason)
-23
-storeResponse(key, 422, reason)
-24
-422 {state: "Rejected", reason: ACCOUNT_BLOCKED or LIMIT_EXCEEDED or VELOCITY_BLOCKED}
-25
-all rules passed
-26
-holdFunds(walletId, 352.50, PL-9988)
-27
-atomic check and reserve (conditional update, row lock)
-28
-INSUFFICIENT_FUNDS, no balance change
-29
-transitionTo(Rejected, "Insufficient funds")
-30
-storeResponse(key, 422, INSUFFICIENT_FUNDS)
-31
-422 {state: "Rejected", reason: INSUFFICIENT_FUNDS}
-32
-record(HOLD_PLACED)
-Dr Customer Available 352.50 / Cr Customer Held 352.50
-33
-log(HOLD_PLACED, who, when, why)
-34
-funds held
-35
-transitionTo(FundsHeld)
-36
-transitionTo(SentToBiller)
-37
-getAdapter("ELECTROCO")
-38
-ElectroCoAdapter
-39
-pay(paymentRef PL-9988, meter 123456, amount 350.00)
-40
-POST /payments/pay {ref: "PL-9988", meter: "123456", amount: 350.00}
-41
-200 OK {status: "CONFIRMED", billerRef: "ELEC-7788"}
-42
-PaymentResult.success("ELEC-7788")
-43
-captureHold(walletId, PL-9988, billAmount 350.00, fee 2.50)
-44
-record(BILL_PAYMENT)
-45
-calculateCommission(fee 2.50)
-46
-1.00 EGP (40 percent of the fee)
-47
-creditAgent(agentWalletId, 1.00)
-48
-record(AGENT_COMMISSION)
-Dr Fee Income 1.00 / Cr Agent Wallet 1.00
-49
-log(BILL_PAYMENT, who, when, why)
-50
-charged
-51
-transitionTo(Completed, "Biller confirmed")
-52
-publish PaymentCompleted
-53
-📨 SMS and push receipt
-54
-storeResponse(key, 200, receipt)
-55
-200 OK {paymentId, state: "Completed", billerRef: "ELEC-7788"}
-56
-TimeoutException
-57
-transitionTo(Unknown, "Biller timed out after 10s")
-58
-publish PaymentPending
-59
-📨 SMS: payment is being processed
-60
-scheduleRetries(PL-9988, after 1m, 5m, 15m)
-61
-storeResponse(key, 202, in progress)
-62
-202 Accepted {paymentId, state: "Unknown", message: "In progress"}
-63
-400 {code: "ERR_INVALID_OR_PAID"}
-64
-PaymentResult.refused("ERR_INVALID_OR_PAID", "Bill already paid")
-65
-transitionTo(Failed, "Biller refused")
-66
-releaseHold(walletId, 352.50, PL-9988)
-67
-record(HOLD_RELEASED)
-Dr Customer Held 352.50 / Cr Customer Available 352.50
-68
-log(HOLD_RELEASED, who, when, why)
-69
-hold released
-70
-transitionTo(Refunded, "Hold released")
-71
-publish PaymentFailed(reason)
-72
-📨 SMS: payment failed, bill already paid, funds released
-73
-storeResponse(key, 422, Refunded)
-74
-422 {paymentId, state: "Refunded", reason: "Bill already paid"}
-75
-👤 Customer (Sara)
+sequenceDiagram
+    autonumber
+    actor Customer as 👤 Customer (Sara)
+    participant Pay as ⚙️ Payment Service<br/>(Orchestrator)
+    participant Idemp as 🛡️ Idempotency<br/>Store
+    participant Fees as 🧮 Fees Service<br/>(Strategy)
+    participant Fraud as ⚖️ Fraud Chain<br/>(Limits + Velocity)
+    participant State as 🔄 State Machine<br/>(PaymentState)
+    participant Wallet as 💳 Wallet Service<br/>(Available + Held)
+    participant Ledger as 📜 Double-Entry<br/>Ledger
+    participant Audit as 📋 Audit Log
+    participant Factory as 🏭 Biller Adapter<br/>Factory
+    participant Adapter as 🔌 ElectroCo<br/>Adapter
+    participant Biller as 🏢 ElectroCo<br/>(Mock)
+    participant Notif as 📨 Notification<br/>Service
+
+    %% Part 1: Inquiry and fee
+    rect rgb(240, 245, 255)
+        Note over Customer, Biller: Part 1 - Bill inquiry and fee preview
+        Customer->>Pay: GET /api/v1/billers/electroco/inquire?meterNumber=123456
+        Pay->>Factory: getAdapter("ELECTROCO")
+        Factory-->>Pay: ElectroCoAdapter
+        Pay->>Adapter: inquire("123456")
+        Adapter->>Biller: POST /bills/inquire {meter: "123456"}
+        Biller-->>Adapter: 200 OK {billAmount: 350.00, status: "DUE"}
+        Adapter-->>Pay: InquiryResult(350.00 EGP)
+        Pay->>Fees: calculateFee("ELECTROCO", 350.00)
+        Fees-->>Pay: fee = 2.50 EGP (fixed rule from configuration, no promotion active)
+        Pay->>Pay: save inquiry (inquiryId, amount 350.00, fee 2.50)
+        Pay-->>Customer: 200 OK {inquiryId, billAmount: 350.00, fee: 2.50, total: 352.50}
+    end
+
+    %% Part 2: Submission, idempotency, fraud, hold
+    rect rgb(255, 250, 240)
+        Note over Customer, Notif: Part 2 - Submission, idempotency, fraud checks, fund hold
+        Customer->>Pay: POST /api/v1/payments {inquiryId}<br/>Header: Idempotency-Key: idemp-sara-001
+        Note over Pay: Server reads amount and fee from the saved inquiry.<br/>Values sent by the client are never trusted.
+        Pay->>Idemp: acquire(key, customerId, payloadHash)
+        Note over Idemp: Atomic insert on a unique key
+        break Same key and same payload (hard case 1)
+            Idemp-->>Pay: stored response (waits if first request is still running)
+            Pay-->>Customer: original status and body, no new payment
+        end
+        break Same key but different payload
+            Idemp-->>Pay: payload hash mismatch
+            Pay-->>Customer: 422 IDEMPOTENCY_KEY_REUSED
+        end
+        Idemp-->>Pay: new key, lock acquired
+
+        Pay->>State: createPayment(PL-9988)
+        State-->>Pay: state = Initiated
+
+        Pay->>Fraud: validate(customerId, amount 350.00)
+        Note over Fraud: Chain of rules:<br/>1. Account is not BLOCKED<br/>2. Amount between 5 and 10000 EGP<br/>3. Daily total within limit (basic 5000, verified 30000)<br/>4. Velocity: more than 5 payments in 60s blocks account for 10 min
+        break A fraud or limit rule fails
+            Fraud-->>Pay: Rejected(reason)
+            Pay->>State: transitionTo(Rejected, reason)
+            Pay->>Idemp: storeResponse(key, 422, reason)
+            Pay-->>Customer: 422 {state: "Rejected", reason: ACCOUNT_BLOCKED or LIMIT_EXCEEDED or VELOCITY_BLOCKED}
+        end
+        Fraud-->>Pay: all rules passed
+
+        Pay->>Wallet: holdFunds(walletId, 352.50, PL-9988)
+        Wallet->>Wallet: atomic check and reserve (conditional update, row lock)
+        break Insufficient available balance (hard case 4)
+            Wallet-->>Pay: INSUFFICIENT_FUNDS, no balance change
+            Pay->>State: transitionTo(Rejected, "Insufficient funds")
+            Pay->>Idemp: storeResponse(key, 422, INSUFFICIENT_FUNDS)
+            Pay-->>Customer: 422 {state: "Rejected", reason: INSUFFICIENT_FUNDS}
+        end
+        Note over Wallet: available -= 352.50 and held += 352.50
+        Wallet->>Ledger: record(HOLD_PLACED)<br/>Dr Customer Available 352.50 / Cr Customer Held 352.50
+        Wallet->>Audit: log(HOLD_PLACED, who, when, why)
+        Wallet-->>Pay: funds held
+        Pay->>State: transitionTo(FundsHeld)
+    end
+
+    %% Part 3: Biller call and outcomes
+    rect rgb(240, 255, 240)
+        Note over Customer, Biller: Part 3 - Biller call and outcome
+        Pay->>State: transitionTo(SentToBiller)
+        Pay->>Factory: getAdapter("ELECTROCO")
+        Factory-->>Pay: ElectroCoAdapter
+        Pay->>Adapter: pay(paymentRef PL-9988, meter 123456, amount 350.00)
+        Adapter->>Biller: POST /payments/pay {ref: "PL-9988", meter: "123456", amount: 350.00}
+
+        alt Case A - Biller confirms (synchronous success)
+            Biller-->>Adapter: 200 OK {status: "CONFIRMED", billerRef: "ELEC-7788"}
+            Adapter-->>Pay: PaymentResult.success("ELEC-7788")
+            Pay->>Wallet: captureHold(walletId, PL-9988, billAmount 350.00, fee 2.50)
+            Note over Wallet: held -= 352.50
+            Wallet->>Ledger: record(BILL_PAYMENT)
+            Note over Ledger: Balanced entries:<br/>Dr Customer Held 352.50<br/>Cr Biller Payable 350.00<br/>Cr Fee Income 2.50
+            opt Payment made at an agent terminal
+                Pay->>Fees: calculateCommission(fee 2.50)
+                Fees-->>Pay: 1.00 EGP (40 percent of the fee)
+                Pay->>Wallet: creditAgent(agentWalletId, 1.00)
+                Wallet->>Ledger: record(AGENT_COMMISSION)<br/>Dr Fee Income 1.00 / Cr Agent Wallet 1.00
+            end
+            Wallet->>Audit: log(BILL_PAYMENT, who, when, why)
+            Wallet-->>Pay: charged
+            Pay->>State: transitionTo(Completed, "Biller confirmed")
+            Note over Wallet, State: Capture, ledger entries and the Completed transition<br/>commit in one database transaction
+            Pay-)Notif: publish PaymentCompleted
+            Notif--)Customer: 📨 SMS and push receipt
+            Note over Notif: A notification failure never affects the payment (hard case 5)
+            Pay->>Idemp: storeResponse(key, 200, receipt)
+            Pay-->>Customer: 200 OK {paymentId, state: "Completed", billerRef: "ELEC-7788"}
+
+        else Case B - No answer within 10 seconds (hard case 2)
+            Note over Adapter, Biller: No response within the 10s timeout
+            Adapter-->>Pay: TimeoutException
+            Pay->>State: transitionTo(Unknown, "Biller timed out after 10s")
+            Note over State, Wallet: Funds stay held. No automatic refund.
+            Pay-)Notif: publish PaymentPending
+            Notif--)Customer: 📨 SMS: payment is being processed
+            Pay->>Pay: scheduleRetries(PL-9988, after 1m, 5m, 15m)
+            Pay->>Idemp: storeResponse(key, 202, in progress)
+            Pay-->>Customer: 202 Accepted {paymentId, state: "Unknown", message: "In progress"}
+            Note over Pay, State: Later: a confirmation leads to Completed (as in Case A).<br/>A refusal or no payment found leads to Failed then Refunded (see Refund diagram).<br/>If all 3 retries get no answer, the payment waits for reconciliation.
+
+        else Case C - Biller refuses (hard case 3)
+            Biller-->>Adapter: 400 {code: "ERR_INVALID_OR_PAID"}
+            Adapter-->>Pay: PaymentResult.refused("ERR_INVALID_OR_PAID", "Bill already paid")
+            Pay->>State: transitionTo(Failed, "Biller refused")
+            Note over Pay, Notif: Refund flow, detailed in the Refund diagram
+            Pay->>Wallet: releaseHold(walletId, 352.50, PL-9988)
+            Wallet->>Ledger: record(HOLD_RELEASED)<br/>Dr Customer Held 352.50 / Cr Customer Available 352.50
+            Wallet->>Audit: log(HOLD_RELEASED, who, when, why)
+            Wallet-->>Pay: hold released
+            Pay->>State: transitionTo(Refunded, "Hold released")
+            Pay-)Notif: publish PaymentFailed(reason)
+            Notif--)Customer: 📨 SMS: payment failed, bill already paid, funds released
+            Pay->>Idemp: storeResponse(key, 422, Refunded)
+            Pay-->>Customer: 422 {paymentId, state: "Refunded", reason: "Bill already paid"}
+        end
+    end

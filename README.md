@@ -1,2 +1,4 @@
 # Paylink
-advanced software engineering assignment where we build the backend and infrastructure to Wallet and bill payment backend system simillar to Paylink
+PayLink: a backend system where customers pay
+utility bills (electricity, water, mobile, internet)
+from a digital wallet 

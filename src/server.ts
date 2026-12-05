@@ -1,8 +1,9 @@
 import "dotenv/config";
-import app from "./app";
+import "reflect-metadata";
 import { Pool } from "pg";
+import { createApp } from "./app";
 
-const PORT = process.env.PORT || 3000;
+const PORT = Number(process.env.PORT || 3000);
 
 const pool = new Pool({
   host: process.env.DB_HOST || "localhost",
@@ -12,19 +13,20 @@ const pool = new Pool({
   password: process.env.DB_PASSWORD || "paylink",
 });
 
-async function startServer() {
+async function bootstrap() {
   try {
     await pool.query("SELECT 1");
-
     console.log("Database connection successful");
 
-    app.listen(PORT, () => {
-      console.log(`PayLink API running on port ${PORT}`);
-    });
+    const app = await createApp();
+    await app.listen(PORT);
+
+    console.log(`PayLink API running on port ${PORT}`);
   } catch (error) {
     console.error("Failed to start PayLink:", error);
+    await pool.end();
     process.exit(1);
   }
 }
 
-startServer();
+bootstrap();

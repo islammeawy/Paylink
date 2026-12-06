@@ -18,6 +18,7 @@ services:
       DB_NAME: paylink
       DB_USER: paylink
       DB_PASSWORD: paylink
+      DATABASE_URL: postgresql://paylink:paylink@db:5432/paylink?schema=public
 
     depends_on:
       db:

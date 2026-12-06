@@ -14,6 +14,30 @@ jobs:
   build-and-test:
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: paylink
+          POSTGRES_USER: paylink
+          POSTGRES_PASSWORD: paylink
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U paylink -d paylink"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DB_HOST: localhost
+      DB_PORT: 5432
+      DB_NAME: paylink
+      DB_USER: paylink
+      DB_PASSWORD: paylink
+      DATABASE_URL: postgresql://paylink:paylink@localhost:5432/paylink?schema=public
+      RUN_DB_INTEGRATION: "true"
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -27,11 +51,23 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Lint
+      - name: Generate and validate Prisma client
+        run: npm run prisma:generate && npm run prisma:validate
+
+      - name: Lint and check module boundaries
         run: npm run lint
 
-      - name: Run tests
-        run: npm test
+      - name: Run unit tests
+        run: npm run test:unit
+
+      - name: Run integration tests
+        run: npm run test:integration
+
+      - name: Run E2E tests
+        run: npm run test:e2e
+
+      - name: Run full test suite with coverage
+        run: npm run test:cov
 
       - name: Build application
         run: npm run build

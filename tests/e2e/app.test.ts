@@ -1,6 +1,6 @@
 import request from "supertest";
 import type { INestApplication } from "@nestjs/common";
-import { createApp } from "../src/app";
+import { createApp } from "../../src/app";
 
 describe("PayLink API", () => {
   let app: INestApplication;

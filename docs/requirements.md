@@ -1176,8 +1176,8 @@ During the requirements extraction and prompt-driven specification engineering, 
 ### Ambiguity 6: What counts toward the daily limit, and is the fee included?
 - **The Ambiguity:** Section 2.2 says a basic account may pay at most 5,000 EGP per day. It does not say whether payments still in progress count, or whether the limit applies to the bill amount or to bill + fee.
 - **Options:** (a) completed payments only; (b) completed plus in-flight payments (`FundsHeld`, `SentToBiller`, `Unknown`).
-- **Proposed Decision (to be confirmed by the team before Phase 2):** Count completed and in-flight payments, so that several quick payments cannot pass the limit while earlier ones are still waiting for a biller. Rejected and failed payments do not count. The limit is checked on the bill amount (the payment), fees excluded.
-- **Impact:** US-19. BR-01 currently says "completed payments", so the wording should be aligned.
+- **Confirmed Phase 2 Decision:** Count completed and in-flight payments (`FundsHeld`, `SentToBiller`, `Unknown`) evaluated on the UTC calendar day, so several quick payments cannot bypass the limit while earlier ones are still waiting for a biller. Rejected, failed, and refunded payments do not count. The limit is checked on the bill amount (excluding service fees).
+- **Impact:** US-19. BR-01 wording aligned accordingly.
 
 ### Ambiguity 7: Which wallet is debited in an agent payment?
 - **The Ambiguity:** FR-17 says an agent can pay on behalf of a customer, but not whose money is used.
@@ -1196,11 +1196,11 @@ During the requirements extraction and prompt-driven specification engineering, 
 
 ### Ambiguity 10: What counts as a "payment" for the velocity rule
 - **The Ambiguity:** The rule says more than 5 payments in 60 seconds. It does not say whether rejected attempts and idempotent replays are counted.
-- **Proposed Decision (to be confirmed by the team before Phase 2):** Every new payment request counts, including ones that are later rejected, because that is the behaviour fraud checks must detect. Replays with the same idempotency key (US-10) do not count.
+- **Confirmed Phase 2 Decision:** Canonical fraud check chain order is `BlockedAccount -> VelocityLimit -> SinglePaymentBounds -> DailyLimit` (matching US-20 Scenario 6). Every new non-replayed payment request reaching the velocity check counts toward the 60-second window (even if later rejected by bounds/daily limits), while idempotent replays (US-10) do not count.
 
 ### Ambiguity 11: Fee changes and rounding
 - **The Ambiguity:** (a) What happens to a customer who saw a fee at inquiry if the admin changes the fee before they pay. (b) How percentage fees are rounded.
-- **Proposed Decision (to be confirmed by the team before Phase 2):** (a) The fee shown at inquiry is stored with the inquiry reference and used for that payment, so the customer pays exactly what was shown. (b) Percentage fees are rounded to 2 decimals using `HALF_UP`, applied before the 1 EGP minimum. The rounding mode is a configuration value. All calculations use exact decimals (BR-11).
+- **Confirmed Phase 2 Decision:** (a) The fee shown at inquiry is stored with the inquiry reference and used for that payment, so the customer pays exactly what was shown. (b) Both percentage fees and the 40% agent commission are rounded to 2 decimal places using `ROUND_HALF_UP` (applied before enforcing the 1.00 EGP mobile top-up minimum). Promotions use inclusive UTC windows (`startDate <= now <= endDate`) with at most one active biller promotion at a time. All calculations use exact decimal arithmetic (BR-11).
 
 ### Ambiguity 12: Notification retry timing
 - **The Ambiguity:** The brief says retry 3 times, then mark undelivered, but gives no interval.

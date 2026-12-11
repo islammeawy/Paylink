@@ -2,11 +2,11 @@ import type { ExecutionContext } from "@nestjs/common";
 import { ForbiddenError } from "../../../src/shared/errors";
 import {
   AdminRoleGuard,
-  extractCatalogActor,
-  type CatalogHttpRequest,
-} from "../../../src/modules/biller-catalog/api/admin-role.guard";
+  extractActorContext,
+  type AuthenticatedHttpRequest,
+} from "../../../src/shared/security";
 
-function createExecutionContext(req: CatalogHttpRequest): ExecutionContext {
+function createExecutionContext(req: AuthenticatedHttpRequest): ExecutionContext {
   return {
     switchToHttp: () => ({
       getRequest: () => req,
@@ -14,7 +14,7 @@ function createExecutionContext(req: CatalogHttpRequest): ExecutionContext {
   } as unknown as ExecutionContext;
 }
 
-describe("AdminRoleGuard & actor extraction", () => {
+describe("Shared AdminRoleGuard & actor extraction", () => {
   const originalNodeEnv = process.env.NODE_ENV;
   let guard: AdminRoleGuard;
 
@@ -35,7 +35,7 @@ describe("AdminRoleGuard & actor extraction", () => {
 
     expect(guard.canActivate(ctx)).toBe(true);
     expect(
-      extractCatalogActor({
+      extractActorContext({
         headers: { "x-actor-id": "spoofed", "x-user-role": "CUSTOMER" },
         user: { id: "jwt-admin-1", role: "ADMIN" },
       }),
@@ -52,22 +52,31 @@ describe("AdminRoleGuard & actor extraction", () => {
     expect(() => guard.canActivate(ctx)).toThrow(ForbiddenError);
   });
 
-  it("allows x-user-role header fallback when NODE_ENV !== production", () => {
+  it("allows x-user-role header fallback (string or array) when NODE_ENV !== production", () => {
     process.env.NODE_ENV = "test";
-    const req: CatalogHttpRequest = {
+    const req: AuthenticatedHttpRequest = {
       headers: { "x-user-role": "admin", "x-actor-id": "dev-admin-1" },
     };
 
     expect(guard.canActivate(createExecutionContext(req))).toBe(true);
-    expect(extractCatalogActor(req)).toEqual({
+    expect(extractActorContext(req)).toEqual({
       actorId: "dev-admin-1",
+      actorRole: "ADMIN",
+    });
+
+    const arrayReq: AuthenticatedHttpRequest = {
+      headers: { "x-user-role": ["admin"], "x-actor-id": ["dev-admin-2"] },
+    };
+    expect(guard.canActivate(createExecutionContext(arrayReq))).toBe(true);
+    expect(extractActorContext(arrayReq)).toEqual({
+      actorId: "dev-admin-2",
       actorRole: "ADMIN",
     });
   });
 
   it("rejects x-user-role: ADMIN header fallback when NODE_ENV === production", () => {
     process.env.NODE_ENV = "production";
-    const req: CatalogHttpRequest = {
+    const req: AuthenticatedHttpRequest = {
       headers: { "x-user-role": "ADMIN", "x-actor-id": "spoofed-admin" },
     };
 
@@ -79,7 +88,7 @@ describe("AdminRoleGuard & actor extraction", () => {
       expect((error as ForbiddenError).statusCode).toBe(403);
     }
 
-    expect(extractCatalogActor(req)).toEqual({
+    expect(extractActorContext(req)).toEqual({
       actorId: "admin",
       actorRole: "ADMIN",
     });

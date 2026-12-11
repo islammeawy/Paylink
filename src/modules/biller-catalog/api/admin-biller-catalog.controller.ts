@@ -18,9 +18,9 @@ import {
 import { BillerCatalogServiceImpl } from "../application";
 import {
   AdminRoleGuard,
-  extractCatalogActor,
-  type CatalogHttpRequest,
-} from "./admin-role.guard";
+  extractActorContext,
+  type AuthenticatedHttpRequest,
+} from "../../../shared/security";
 import {
   CreateBillerDto,
   CreateBillerServiceDto,
@@ -53,9 +53,9 @@ export class AdminBillerCatalogController {
   @ApiResponse({ status: 409, description: "Biller code already exists" })
   async createBiller(
     @Body() body: CreateBillerDto,
-    @Req() request: CatalogHttpRequest,
+    @Req() request: AuthenticatedHttpRequest,
   ) {
-    return this.catalogService.createBiller(body, extractCatalogActor(request));
+    return this.catalogService.createBiller(body, extractActorContext(request));
   }
 
   @Patch("billers/:id")
@@ -67,12 +67,12 @@ export class AdminBillerCatalogController {
   async updateBiller(
     @Param("id") id: string,
     @Body() body: UpdateBillerDto,
-    @Req() request: CatalogHttpRequest,
+    @Req() request: AuthenticatedHttpRequest,
   ) {
     return this.catalogService.updateBiller(
       id,
       body,
-      extractCatalogActor(request),
+      extractActorContext(request),
     );
   }
 
@@ -85,10 +85,10 @@ export class AdminBillerCatalogController {
   async setBillerStatus(
     @Param("id") id: string,
     @Body() body: ToggleBillerStatusDto,
-    @Req() request: CatalogHttpRequest,
+    @Req() request: AuthenticatedHttpRequest,
   ) {
     const actor = {
-      ...extractCatalogActor(request),
+      ...extractActorContext(request),
       ...(body.reason ? { reason: body.reason } : {}),
     };
     return this.catalogService.setBillerStatus(id, body.isActive, actor);
@@ -104,12 +104,12 @@ export class AdminBillerCatalogController {
   async createService(
     @Param("billerId") billerId: string,
     @Body() body: CreateBillerServiceDto,
-    @Req() request: CatalogHttpRequest,
+    @Req() request: AuthenticatedHttpRequest,
   ) {
     return this.catalogService.createService(
       billerId,
       body,
-      extractCatalogActor(request),
+      extractActorContext(request),
     );
   }
 
@@ -122,12 +122,12 @@ export class AdminBillerCatalogController {
   async updateService(
     @Param("id") id: string,
     @Body() body: UpdateBillerServiceDto,
-    @Req() request: CatalogHttpRequest,
+    @Req() request: AuthenticatedHttpRequest,
   ) {
     return this.catalogService.updateService(
       id,
       body,
-      extractCatalogActor(request),
+      extractActorContext(request),
     );
   }
 }

@@ -8,12 +8,8 @@ classDiagram
         +UserTier tier
         +UserStatus status
         +UserRole role
-        +DateTime blockedUntil
         +DateTime createdAt
         +upgradeToVerified(nationalId: String)
-        +block(reason: String)
-        +unblock()
-        +isBlocked() Boolean
     }
 
     class Wallet {
@@ -101,22 +97,36 @@ classDiagram
         +isValid(hash: String) Boolean
     }
 
-    %% Biller Subsystem & Adapter / Factory Patterns
+    %% Biller Catalog & Biller Integration (Adapter / Factory)
     class Biller {
         +UUID id
         +String code
         +String name
-        +BillerProtocol protocol
+        +String protocol
         +Boolean isActive
+        +DateTime createdAt
+        +DateTime updatedAt
     }
 
     class BillerService {
         +UUID id
         +UUID billerId
-        +String serviceName
-        +String validationPattern
+        +String serviceCode
+        +String name
+        +BillerCategory category
+        +Decimal minAmount
+        +Decimal maxAmount
+        +List~InputFieldSchema~ inputFields
         +Boolean isActive
-        +validateInput(reference: String) Boolean
+        +validateInput(inputs: Map) Boolean
+        +validateAmount(amount: Decimal) Boolean
+    }
+
+    class BillerCatalogService {
+        <<interface>>
+        +listActiveBillers() List~BillerSummaryDto~
+        +getServiceConfig(serviceId: String) BillerServiceConfigDto
+        +validatePaymentInput(cmd: ValidatePaymentInputCommand) PaymentInputValidationResult
     }
 
     class BillerAdapterFactory {
@@ -152,12 +162,12 @@ classDiagram
     BillerAdapter <|.. TopUpNetAdapter
     BillerAdapterFactory ..> BillerAdapter : creates
 
-    %% Operations, Configuration, Audit & Disputes
+    %% Fees & Commissions Subsystem (Strategy Pattern)
     class SystemConfig {
-        +String configKey
-        +String configValue
+        +String key
+        +String value
         +String description
-        +UUID updatedBy
+        +String updatedBy
         +DateTime updatedAt
         +getInt() Int
         +getDecimal() Decimal
@@ -165,18 +175,115 @@ classDiagram
 
     class FeeConfiguration {
         +UUID id
-        +UUID billerServiceId
-        +String feeType
-        +Decimal fixedAmount
+        +UUID serviceId
+        +FeeStrategyType strategyType
+        +Decimal fixedFee
         +Decimal percentageRate
-        +Decimal minAmount
+        +Decimal minFee
         +Decimal tierThreshold
+        +Decimal feeUpToThreshold
         +Decimal feeAboveThreshold
-        +DateTime promoStartDate
-        +DateTime promoEndDate
-        +calculateFee(amount: Decimal) Decimal
+        +Boolean isActive
     }
 
+    class Promotion {
+        +UUID id
+        +UUID billerId
+        +DateTime startDate
+        +DateTime endDate
+        +Boolean isActive
+        +isEffectiveAt(now: DateTime) Boolean
+    }
+
+    class FeeCalculator {
+        <<interface>>
+        +calculateFee(cmd: CalculateFeeCommand) FeeCalculationResult
+        +calculateAgentCommission(cmd: CalculateCommissionCommand) AgentCommissionResult
+    }
+
+    class FeeStrategy {
+        <<interface>>
+        +calculate(billAmount: Decimal, config: FeeConfiguration) Decimal
+    }
+
+    class FixedFeeStrategy {
+        +calculate(billAmount: Decimal, config: FeeConfiguration) Decimal
+    }
+
+    class PercentageWithMinFeeStrategy {
+        +calculate(billAmount: Decimal, config: FeeConfiguration) Decimal
+    }
+
+    class TieredFeeStrategy {
+        +calculate(billAmount: Decimal, config: FeeConfiguration) Decimal
+    }
+
+    class PromotionPolicy {
+        +isZeroFeeActive(billerId: String, now: DateTime) Boolean
+    }
+
+    FeeStrategy <|.. FixedFeeStrategy
+    FeeStrategy <|.. PercentageWithMinFeeStrategy
+    FeeStrategy <|.. TieredFeeStrategy
+    FeeCalculator ..> FeeStrategy : selects
+    FeeCalculator ..> PromotionPolicy : applies
+
+    %% Fraud Checks Subsystem (Chain of Responsibility Pattern)
+    class FraudChecker {
+        <<interface>>
+        +evaluate(context: FraudEvaluationContext) FraudCheckResult
+        +isAccountBlocked(customerId: String, now: DateTime) AccountBlockStatus
+    }
+
+    class FraudCheckHandler {
+        <<abstract>>
+        #FraudCheckHandler next
+        +setNext(handler: FraudCheckHandler) FraudCheckHandler
+        +handle(context: FraudEvaluationContext) FraudCheckResult
+    }
+
+    class BlockedAccountHandler {
+        +handle(context: FraudEvaluationContext) FraudCheckResult
+    }
+
+    class VelocityLimitHandler {
+        +handle(context: FraudEvaluationContext) FraudCheckResult
+    }
+
+    class SinglePaymentBoundsHandler {
+        +handle(context: FraudEvaluationContext) FraudCheckResult
+    }
+
+    class DailyLimitHandler {
+        +handle(context: FraudEvaluationContext) FraudCheckResult
+    }
+
+    class FraudBlock {
+        +UUID id
+        +String customerId
+        +FraudBlockType blockType
+        +String reason
+        +String blockedBy
+        +DateTime blockedUntil
+        +Boolean isActive
+    }
+
+    class VelocityAttempt {
+        +UUID id
+        +String customerId
+        +DateTime attemptedAt
+    }
+
+    FraudCheckHandler <|-- BlockedAccountHandler
+    FraudCheckHandler <|-- VelocityLimitHandler
+    FraudCheckHandler <|-- SinglePaymentBoundsHandler
+    FraudCheckHandler <|-- DailyLimitHandler
+    FraudCheckHandler o-- FraudCheckHandler : next
+    FraudChecker ..> FraudCheckHandler : executes
+    BlockedAccountHandler ..> FraudBlock : checks
+    VelocityLimitHandler ..> VelocityAttempt : records
+
+    %% Audit, Disputes, Settlement & Notifications
     class AuditLog {
         +UUID id
         +String actorId
@@ -284,9 +391,13 @@ classDiagram
     User "1" -- "1" UserStatus : governed_by
     User "1" -- "1" UserRole : authorized_as
     Biller "1" *-- "1..*" BillerService : offers
-    BillerService "1" -- "1" FeeConfiguration : configured_with
+    Biller "1" -- "0..*" Promotion : runs
+    BillerService "1" -- "0..*" FeeConfiguration : configured_with
     Payment --> BillerService : targets
     Payment --> BillInquiry : binds_quoted_fee
+    Payment ..> BillerCatalogService : validates_via
+    Payment ..> FeeCalculator : quotes_via
+    Payment ..> FraudChecker : checks_via
     Biller --> BillerAdapter : uses
     Payment "1" -- "0..1" RefundRequest : subject_to
     Payment "1" -- "0..*" NotificationLog : triggers

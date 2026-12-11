@@ -3,23 +3,21 @@ erDiagram
     USERS ||--o{ PAYMENTS : "initiates"
     USERS ||--o{ IDEMPOTENCY_KEYS : "owns"
     USERS ||--o{ BILL_INQUIRIES : "inquires"
-    USERS ||--o{ SYSTEM_CONFIGS : "updates"
-    
+
     WALLETS ||--o{ LEDGER_ENTRIES : "contains"
-    
+
     PAYMENTS ||--o{ LEDGER_TRANSACTIONS : "generates"
     LEDGER_TRANSACTIONS ||--|{ LEDGER_ENTRIES : "balances"
-    
+
     PAYMENTS ||--o{ PAYMENT_STATE_HISTORY : "tracks"
     PAYMENTS ||--o| REFUND_REQUESTS : "can have"
     PAYMENTS ||--o{ NOTIFICATION_LOGS : "triggers"
     BILL_INQUIRIES ||--o| PAYMENTS : "locks_fee_for"
-    
+
     BILLERS ||--|{ BILLER_SERVICES : "provides"
-    BILLER_SERVICES ||--o{ PAYMENTS : "targeted_by"
+    BILLERS ||--o{ PROMOTIONS : "runs"
     BILLER_SERVICES ||--o{ FEE_CONFIGURATIONS : "configured_with"
-    BILLER_SERVICES ||--o{ BILL_INQUIRIES : "subject_of"
-    
+
     BILLERS ||--o{ SETTLEMENT_FILES : "submits"
     SETTLEMENT_FILES ||--o{ SETTLEMENT_RECORDS : "contains"
 
@@ -31,7 +29,6 @@ erDiagram
         string tier
         string status
         string role
-        timestamp blocked_until
         timestamp created_at
     }
 
@@ -67,7 +64,7 @@ erDiagram
         string idempotency_key
         uuid customer_id FK
         uuid agent_id FK
-        uuid service_id FK
+        string service_id
         uuid inquiry_id FK
         decimal bill_amount
         decimal fee_amount
@@ -91,7 +88,7 @@ erDiagram
     BILL_INQUIRIES {
         uuid id PK
         uuid customer_id FK
-        uuid service_id FK
+        string service_id
         string bill_reference
         decimal bill_amount
         decimal fee_amount
@@ -114,35 +111,73 @@ erDiagram
         string name
         string protocol
         boolean is_active
+        timestamp created_at
+        timestamp updated_at
     }
 
     BILLER_SERVICES {
         uuid id PK
         uuid biller_id FK
-        string service_name
-        string validation_pattern
+        string service_code
+        string name
+        string category
+        decimal min_amount
+        decimal max_amount
+        json input_fields
         boolean is_active
+        timestamp created_at
+        timestamp updated_at
     }
 
     FEE_CONFIGURATIONS {
         uuid id PK
-        uuid biller_service_id FK
-        string fee_type
-        decimal fixed_amount
+        uuid service_id FK
+        string strategy_type
+        decimal fixed_fee
         decimal percentage_rate
-        decimal min_amount
+        decimal min_fee
         decimal tier_threshold
+        decimal fee_up_to_threshold
         decimal fee_above_threshold
-        timestamp promo_start_date
-        timestamp promo_end_date
+        boolean is_active
+        timestamp created_at
+        timestamp updated_at
+    }
+
+    PROMOTIONS {
+        uuid id PK
+        uuid biller_id FK
+        timestamp start_date
+        timestamp end_date
+        boolean is_active
+        timestamp created_at
+        timestamp updated_at
     }
 
     SYSTEM_CONFIGS {
-        string config_key PK
-        string config_value
+        string key PK
+        string value
         string description
-        uuid updated_by FK
+        string updated_by
         timestamp updated_at
+    }
+
+    FRAUD_BLOCKS {
+        uuid id PK
+        string customer_id
+        string block_type
+        string reason
+        string blocked_by
+        timestamp blocked_until
+        boolean is_active
+        timestamp created_at
+        timestamp updated_at
+    }
+
+    VELOCITY_ATTEMPTS {
+        uuid id PK
+        string customer_id
+        timestamp attempted_at
     }
 
     AUDIT_LOGS {

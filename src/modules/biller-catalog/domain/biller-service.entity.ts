@@ -1,6 +1,13 @@
 import { ServiceUnavailableError, ValidationError } from "../../../shared/errors";
 import { Money, type MoneyInput } from "../../../shared/money";
 import { Biller } from "./biller.entity";
+import {
+  InputSchemaValidator,
+  requireNonEmptyText,
+  type InputFieldSchema,
+  type InputValidationError,
+  type InputValidationOutcome,
+} from "./input-schema.validator";
 
 export type BillerCategory =
   | "ELECTRICITY"
@@ -8,23 +15,11 @@ export type BillerCategory =
   | "MOBILE_TOPUP"
   | "INTERNET";
 
-export interface InputFieldSchema {
-  field: string;
-  type: string;
-  pattern?: string;
-  required: boolean;
-  label?: string;
-}
-
-export interface InputValidationError {
-  field: string;
-  message: string;
-}
-
-export interface InputValidationOutcome {
-  valid: boolean;
-  errors: InputValidationError[];
-}
+export type {
+  InputFieldSchema,
+  InputValidationError,
+  InputValidationOutcome,
+};
 
 export interface BillerServiceProps {
   id: string;
@@ -96,30 +91,31 @@ export class BillerServiceEntity {
   }
 
   static create(props: BillerServiceProps): BillerServiceEntity {
-    if (typeof props.serviceCode !== "string" || props.serviceCode.trim().length === 0) {
-      throw new ValidationError("Service code cannot be empty", "INVALID_SERVICE_DATA");
-    }
-    if (typeof props.name !== "string" || props.name.trim().length === 0) {
-      throw new ValidationError("Service name cannot be empty", "INVALID_SERVICE_DATA");
-    }
-    if (!ALLOWED_CATEGORIES.has(props.category)) {
-      throw new ValidationError(
-        `Unsupported biller category: ${String(props.category)}`,
-        "INVALID_SERVICE_DATA",
-      );
-    }
+    const serviceCode = requireNonEmptyText(
+      props.serviceCode,
+      "Service code",
+      "INVALID_SERVICE_DATA",
+    ).toUpperCase();
+    const name = requireNonEmptyText(
+      props.name,
+      "Service name",
+      "INVALID_SERVICE_DATA",
+    );
+    BillerServiceEntity.assertValidCategory(props.category);
 
     const { minAmount, maxAmount } = BillerServiceEntity.validateBounds(
       props.minAmount,
       props.maxAmount,
     );
-    const inputFields = BillerServiceEntity.validateSchemas(props.inputFields);
+    const inputFields = InputSchemaValidator.normalizeAndValidateSchemas(
+      props.inputFields,
+    );
 
     return new BillerServiceEntity({
       id: props.id,
       billerId: props.billerId,
-      serviceCode: props.serviceCode.trim().toUpperCase(),
-      name: props.name.trim(),
+      serviceCode,
+      name,
       category: props.category,
       minAmount,
       maxAmount,
@@ -226,69 +222,7 @@ export class BillerServiceEntity {
   }
 
   validateInputs(inputs: unknown): InputValidationError[] {
-    if (inputs === null || typeof inputs !== "object" || Array.isArray(inputs)) {
-      return [{ field: "inputs", message: "Inputs must be a key-value object" }];
-    }
-
-    const inputMap = inputs as Record<string, unknown>;
-    const errors: InputValidationError[] = [];
-
-    for (const schema of this._inputFields) {
-      const rawValue = inputMap[schema.field];
-      const isMissing =
-        rawValue === undefined ||
-        rawValue === null ||
-        (typeof rawValue === "string" && rawValue.trim().length === 0);
-
-      if (isMissing) {
-        if (schema.required) {
-          errors.push({
-            field: schema.field,
-            message: `${schema.label ?? schema.field} is required`,
-          });
-        }
-        continue;
-      }
-
-      if (schema.type === "number") {
-        if (
-          typeof rawValue !== "number" &&
-          (typeof rawValue !== "string" || Number.isNaN(Number(rawValue)))
-        ) {
-          errors.push({
-            field: schema.field,
-            message: `${schema.label ?? schema.field} must be numeric`,
-          });
-          continue;
-        }
-      } else if (schema.type === "boolean") {
-        if (typeof rawValue !== "boolean") {
-          errors.push({
-            field: schema.field,
-            message: `${schema.label ?? schema.field} must be a boolean`,
-          });
-          continue;
-        }
-      } else if (typeof rawValue !== "string") {
-        errors.push({
-          field: schema.field,
-          message: `${schema.label ?? schema.field} must be a string`,
-        });
-        continue;
-      }
-
-      if (schema.pattern && typeof rawValue === "string") {
-        const regex = new RegExp(schema.pattern);
-        if (!regex.test(rawValue.trim())) {
-          errors.push({
-            field: schema.field,
-            message: `${schema.label ?? schema.field} does not match required format`,
-          });
-        }
-      }
-    }
-
-    return errors;
+    return InputSchemaValidator.validateInputs(this._inputFields, inputs);
   }
 
   validateRequest(
@@ -330,19 +264,15 @@ export class BillerServiceEntity {
 
   update(changes: UpdateBillerServiceProps): void {
     if (changes.name !== undefined) {
-      if (typeof changes.name !== "string" || changes.name.trim().length === 0) {
-        throw new ValidationError("Service name cannot be empty", "INVALID_SERVICE_DATA");
-      }
-      this._name = changes.name.trim();
+      this._name = requireNonEmptyText(
+        changes.name,
+        "Service name",
+        "INVALID_SERVICE_DATA",
+      );
     }
 
     if (changes.category !== undefined) {
-      if (!ALLOWED_CATEGORIES.has(changes.category)) {
-        throw new ValidationError(
-          `Unsupported biller category: ${String(changes.category)}`,
-          "INVALID_SERVICE_DATA",
-        );
-      }
+      BillerServiceEntity.assertValidCategory(changes.category);
       this._category = changes.category;
     }
 
@@ -355,7 +285,9 @@ export class BillerServiceEntity {
     }
 
     if (changes.inputFields !== undefined) {
-      this._inputFields = BillerServiceEntity.validateSchemas(changes.inputFields);
+      this._inputFields = InputSchemaValidator.normalizeAndValidateSchemas(
+        changes.inputFields,
+      );
     }
 
     if (changes.isActive !== undefined) {
@@ -363,6 +295,15 @@ export class BillerServiceEntity {
     }
 
     this._updatedAt = new Date();
+  }
+
+  private static assertValidCategory(category: BillerCategory): void {
+    if (!ALLOWED_CATEGORIES.has(category)) {
+      throw new ValidationError(
+        `Unsupported biller category: ${String(category)}`,
+        "INVALID_SERVICE_DATA",
+      );
+    }
   }
 
   private static validateBounds(
@@ -391,37 +332,5 @@ export class BillerServiceEntity {
     }
 
     return { minAmount, maxAmount };
-  }
-
-  private static validateSchemas(schemas: InputFieldSchema[]): InputFieldSchema[] {
-    if (!Array.isArray(schemas)) {
-      throw new ValidationError("inputFields must be an array", "INVALID_INPUT_SCHEMA");
-    }
-
-    return schemas.map((item) => {
-      if (!item || typeof item.field !== "string" || item.field.trim().length === 0) {
-        throw new ValidationError("Each input field must have a non-empty field name", "INVALID_INPUT_SCHEMA");
-      }
-      if (typeof item.type !== "string" || item.type.trim().length === 0) {
-        throw new ValidationError(`Input field "${item.field}" must specify a type`, "INVALID_INPUT_SCHEMA");
-      }
-      if (item.pattern !== undefined) {
-        try {
-          new RegExp(item.pattern);
-        } catch {
-          throw new ValidationError(
-            `Invalid regex pattern for field "${item.field}"`,
-            "INVALID_INPUT_SCHEMA",
-          );
-        }
-      }
-      return {
-        field: item.field.trim(),
-        type: item.type.trim(),
-        ...(item.pattern !== undefined ? { pattern: item.pattern } : {}),
-        required: Boolean(item.required),
-        ...(item.label !== undefined ? { label: item.label.trim() } : {}),
-      };
-    });
   }
 }

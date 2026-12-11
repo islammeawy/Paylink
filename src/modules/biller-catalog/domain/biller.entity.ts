@@ -1,4 +1,5 @@
-import { ServiceUnavailableError, ValidationError } from "../../../shared/errors";
+import { ServiceUnavailableError } from "../../../shared/errors";
+import { requireNonEmptyText } from "./input-schema.validator";
 
 export interface BillerProps {
   id: string;
@@ -36,9 +37,12 @@ export class Biller {
   }
 
   static create(props: BillerProps): Biller {
-    const code = Biller.requireNonEmpty(props.code, "Biller code").toUpperCase();
-    const name = Biller.requireNonEmpty(props.name, "Biller name");
-    const protocol = Biller.requireNonEmpty(props.protocol, "Biller protocol").toUpperCase();
+    const code = requireNonEmptyText(props.code, "Biller code").toUpperCase();
+    const name = requireNonEmptyText(props.name, "Biller name");
+    const protocol = requireNonEmptyText(
+      props.protocol,
+      "Biller protocol",
+    ).toUpperCase();
 
     return new Biller({
       ...props,
@@ -102,10 +106,10 @@ export class Biller {
 
   update(changes: UpdateBillerProps): void {
     if (changes.name !== undefined) {
-      this._name = Biller.requireNonEmpty(changes.name, "Biller name");
+      this._name = requireNonEmptyText(changes.name, "Biller name");
     }
     if (changes.protocol !== undefined) {
-      this._protocol = Biller.requireNonEmpty(
+      this._protocol = requireNonEmptyText(
         changes.protocol,
         "Biller protocol",
       ).toUpperCase();
@@ -114,16 +118,5 @@ export class Biller {
       this._isActive = changes.isActive;
     }
     this._updatedAt = new Date();
-  }
-
-  private static requireNonEmpty(value: string, fieldLabel: string): string {
-    if (typeof value !== "string" || value.trim().length === 0) {
-      throw new ValidationError(
-        `${fieldLabel} cannot be empty`,
-        "INVALID_BILLER_DATA",
-        { field: fieldLabel },
-      );
-    }
-    return value.trim();
   }
 }

@@ -3,7 +3,10 @@ import type { AuditLogRecordInput, AuditLoggerPort } from "../../../src/shared/a
 import {
   FraudChecksServiceImpl,
   type FraudChecksRepositoryPort,
+  type FraudEvaluationTxRepository,
   type ListFraudBlocksFilter,
+  type PartialFraudLimitsUpdate,
+  type UpdateFraudLimitsResult,
 } from "../../../src/modules/fraud-checks/application";
 import { FraudBlock, FraudLimitsConfig } from "../../../src/modules/fraud-checks/domain";
 
@@ -11,14 +14,45 @@ class InMemoryFraudRepo implements FraudChecksRepositoryPort {
   public limits: FraudLimitsConfig = FraudLimitsConfig.createDefaults();
   public blocks: FraudBlock[] = [];
   public attempts: Array<{ customerId: string; attemptedAt: Date }> = [];
+  public updatedPatchKeysHistory: Array<string[]> = [];
+  private readonly locks = new Map<string, Promise<unknown>>();
 
   async loadLimitsConfig(): Promise<FraudLimitsConfig> {
     return this.limits;
   }
 
-  async saveLimitsConfig(config: FraudLimitsConfig): Promise<FraudLimitsConfig> {
-    this.limits = config;
-    return this.limits;
+  async updateLimitsAtomically(
+    patch: PartialFraudLimitsUpdate,
+    computeNextConfig: (current: FraudLimitsConfig) => FraudLimitsConfig,
+  ): Promise<UpdateFraudLimitsResult> {
+    return this.withMutex("system_configs:fraud_limits", async () => {
+      const previous = this.limits;
+      const updated = computeNextConfig(previous);
+      const writtenKeys = Object.entries(patch)
+        .filter(([, value]) => value !== undefined)
+        .map(([key]) => key);
+      this.updatedPatchKeysHistory.push(writtenKeys);
+      this.limits = updated;
+      return { previous, updated };
+    });
+  }
+
+  async runEvaluationInCustomerLock<T>(
+    customerId: string,
+    callback: (txRepo: FraudEvaluationTxRepository) => Promise<T>,
+  ): Promise<T> {
+    return this.withMutex(`eval:${customerId}`, () => callback(this));
+  }
+
+  private async withMutex<T>(key: string, work: () => Promise<T>): Promise<T> {
+    const prev = this.locks.get(key) ?? Promise.resolve();
+    const run = prev.then(work, work);
+    const tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.locks.set(key, tail);
+    return run;
   }
 
   async findEffectiveBlock(
@@ -207,6 +241,10 @@ describe("FraudChecksServiceImpl (Application Service)", () => {
     expect(updated.basicDailyLimit).toBe("7500.00");
     expect(updated.verifiedDailyLimit).toBe("30000.00");
     expect(updated.velocityMaxAttempts).toBe(3);
+    expect(repo.updatedPatchKeysHistory[0]).toEqual([
+      "basicDailyLimit",
+      "velocityMaxAttempts",
+    ]);
     expect(auditLogger.entries[0].action).toBe("UPDATE_FRAUD_LIMITS");
 
     await expect(
@@ -222,5 +260,30 @@ describe("FraudChecksServiceImpl (Application Service)", () => {
         actorRole: "ADMIN",
       }),
     ).rejects.toThrow(NotFoundError);
+  });
+
+  it("serializes concurrent evaluate calls per customer so duplicates cannot bypass velocity", async () => {
+    const t0 = new Date("2026-12-11T15:30:00.000Z");
+    const results = await Promise.all(
+      Array.from({ length: 7 }, () =>
+        service.evaluate({
+          customerId: "cust-concurrent",
+          userTier: "BASIC",
+          billAmount: "50.00",
+          dailyUsedAmount: "0.00",
+          now: t0,
+        }),
+      ),
+    );
+
+    expect(results.filter((r) => r.allowed)).toHaveLength(5);
+    expect(
+      results.filter((r) => r.reasonCode === "VELOCITY_LIMIT_EXCEEDED"),
+    ).toHaveLength(1);
+    expect(
+      results.filter((r) => r.reasonCode === "ACCOUNT_BLOCKED"),
+    ).toHaveLength(1);
+    expect(repo.blocks).toHaveLength(1);
+    expect(repo.attempts).toHaveLength(6);
   });
 });

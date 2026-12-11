@@ -81,59 +81,71 @@ export class FraudChecksServiceImpl implements FraudChecker {
       throw new ValidationError("Evaluation timestamp must be valid", "INVALID_TIMESTAMP");
     }
 
-    const rules = await this.repo.loadLimitsConfig();
-    const activeBlock = await this.repo.findEffectiveBlock(customerId, now);
+    const { decision, savedAutoBlock } =
+      await this.repo.runEvaluationInCustomerLock(customerId, async (txRepo) => {
+        const rules = await txRepo.loadLimitsConfig();
+        const activeBlock = await txRepo.findEffectiveBlock(customerId, now);
 
-    let recentAttemptsInWindow = 0;
-    if (!activeBlock && !context.isIdempotentReplay) {
-      const windowStart = getRollingWindowStart(now, rules.velocityWindowSeconds);
-      recentAttemptsInWindow = await this.repo.countVelocityAttemptsSince(
-        customerId,
-        windowStart,
-        now,
-      );
-    }
+        let recentAttemptsInWindow = 0;
+        if (!activeBlock && !context.isIdempotentReplay) {
+          const windowStart = getRollingWindowStart(
+            now,
+            rules.velocityWindowSeconds,
+          );
+          recentAttemptsInWindow = await txRepo.countVelocityAttemptsSince(
+            customerId,
+            windowStart,
+            now,
+          );
+        }
 
-    const decision = this.engine.evaluate({
-      customerId,
-      userTier: context.userTier,
-      billAmount: context.billAmount,
-      dailyUsedAmount: context.dailyUsedAmount,
-      activeBlock,
-      recentAttemptsInWindow,
-      isIdempotentReplay: context.isIdempotentReplay,
-      rules,
-      now,
-    });
+        const txDecision = this.engine.evaluate({
+          customerId,
+          userTier: context.userTier,
+          billAmount: context.billAmount,
+          dailyUsedAmount: context.dailyUsedAmount,
+          activeBlock,
+          recentAttemptsInWindow,
+          isIdempotentReplay: context.isIdempotentReplay,
+          rules,
+          now,
+        });
 
-    if (decision.shouldRecordVelocityAttempt) {
-      await this.repo.recordVelocityAttempt(customerId, now);
-    }
+        if (txDecision.shouldRecordVelocityAttempt) {
+          await txRepo.recordVelocityAttempt(customerId, now);
+        }
 
-    if (decision.shouldTriggerVelocityBlock && decision.blockedUntil) {
-      const autoBlock = FraudBlock.create({
-        id: randomUUID(),
-        customerId,
-        blockType: "VELOCITY",
-        reason:
-          decision.message ??
-          `More than ${rules.velocityMaxAttempts} payments within ${rules.velocityWindowSeconds} seconds`,
-        blockedBy: "SYSTEM",
-        blockedUntil: decision.blockedUntil,
-        isActive: true,
-        createdAt: now,
-        updatedAt: now,
+        let createdBlock: FraudBlock | null = null;
+        if (txDecision.shouldTriggerVelocityBlock && txDecision.blockedUntil) {
+          const autoBlock = FraudBlock.create({
+            id: randomUUID(),
+            customerId,
+            blockType: "VELOCITY",
+            reason:
+              txDecision.message ??
+              `More than ${rules.velocityMaxAttempts} payments within ${rules.velocityWindowSeconds} seconds`,
+            blockedBy: "SYSTEM",
+            blockedUntil: txDecision.blockedUntil,
+            isActive: true,
+            createdAt: now,
+            updatedAt: now,
+          });
+
+          createdBlock = await txRepo.createBlock(autoBlock);
+        }
+
+        return { decision: txDecision, savedAutoBlock: createdBlock };
       });
 
-      const savedBlock = await this.repo.createBlock(autoBlock);
+    if (savedAutoBlock) {
       await this.auditLogger.record({
         actorId: "system",
         actorRole: "SYSTEM",
         action: "VELOCITY_AUTO_BLOCK",
         entityType: "FraudBlock",
-        entityId: savedBlock.id,
-        newValue: toBlockResponse(savedBlock),
-        reason: savedBlock.reason,
+        entityId: savedAutoBlock.id,
+        newValue: toBlockResponse(savedAutoBlock),
+        reason: savedAutoBlock.reason,
         timestamp: now,
       });
     }
@@ -187,24 +199,51 @@ export class FraudChecksServiceImpl implements FraudChecker {
     input: UpdateFraudLimitsInput,
     actor: ActorContext,
   ): Promise<FraudLimitsResponse> {
-    const current = await this.repo.loadLimitsConfig();
+    const patch = {
+      ...(input.basicDailyLimit !== undefined
+        ? { basicDailyLimit: input.basicDailyLimit }
+        : {}),
+      ...(input.verifiedDailyLimit !== undefined
+        ? { verifiedDailyLimit: input.verifiedDailyLimit }
+        : {}),
+      ...(input.minPaymentAmount !== undefined
+        ? { minPaymentAmount: input.minPaymentAmount }
+        : {}),
+      ...(input.maxPaymentAmount !== undefined
+        ? { maxPaymentAmount: input.maxPaymentAmount }
+        : {}),
+      ...(input.velocityMaxAttempts !== undefined
+        ? { velocityMaxAttempts: input.velocityMaxAttempts }
+        : {}),
+      ...(input.velocityWindowSeconds !== undefined
+        ? { velocityWindowSeconds: input.velocityWindowSeconds }
+        : {}),
+      ...(input.velocityBlockMinutes !== undefined
+        ? { velocityBlockMinutes: input.velocityBlockMinutes }
+        : {}),
+    };
 
-    const nextConfig = FraudLimitsConfig.create({
-      basicDailyLimit: input.basicDailyLimit ?? current.basicDailyLimit,
-      verifiedDailyLimit: input.verifiedDailyLimit ?? current.verifiedDailyLimit,
-      minPaymentAmount: input.minPaymentAmount ?? current.minPaymentAmount,
-      maxPaymentAmount: input.maxPaymentAmount ?? current.maxPaymentAmount,
-      velocityMaxAttempts:
-        input.velocityMaxAttempts ?? current.velocityMaxAttempts,
-      velocityWindowSeconds:
-        input.velocityWindowSeconds ?? current.velocityWindowSeconds,
-      velocityBlockMinutes:
-        input.velocityBlockMinutes ?? current.velocityBlockMinutes,
-    });
+    const { previous, updated } = await this.repo.updateLimitsAtomically(
+      patch,
+      (current) =>
+        FraudLimitsConfig.create({
+          basicDailyLimit: patch.basicDailyLimit ?? current.basicDailyLimit,
+          verifiedDailyLimit:
+            patch.verifiedDailyLimit ?? current.verifiedDailyLimit,
+          minPaymentAmount: patch.minPaymentAmount ?? current.minPaymentAmount,
+          maxPaymentAmount: patch.maxPaymentAmount ?? current.maxPaymentAmount,
+          velocityMaxAttempts:
+            patch.velocityMaxAttempts ?? current.velocityMaxAttempts,
+          velocityWindowSeconds:
+            patch.velocityWindowSeconds ?? current.velocityWindowSeconds,
+          velocityBlockMinutes:
+            patch.velocityBlockMinutes ?? current.velocityBlockMinutes,
+        }),
+      actor.actorId,
+    );
 
-    const saved = await this.repo.saveLimitsConfig(nextConfig, actor.actorId);
-    const oldValue = toLimitsResponse(current);
-    const newValue = toLimitsResponse(saved);
+    const oldValue = toLimitsResponse(previous);
+    const newValue = toLimitsResponse(updated);
 
     await this.auditLogger.record({
       actorId: actor.actorId,

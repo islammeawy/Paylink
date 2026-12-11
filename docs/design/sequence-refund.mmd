@@ -1,0 +1,58 @@
+sequenceDiagram
+    autonumber
+    actor Customer as 👤 Customer
+    participant Pay as ⚙️ Payment Service<br/>(Orchestrator)
+    participant State as 🔄 State Machine<br/>(PaymentState)
+    participant Wallet as 💳 Wallet Service<br/>(Available + Held)
+    participant Ledger as 📜 Double-Entry<br/>Ledger
+    participant Audit as 📋 Audit Log
+    participant Adapter as 🔌 AquaCo<br/>Adapter
+    participant Biller as 🏢 AquaCo<br/>(Mock)
+    participant Notif as 📨 Notification<br/>Service
+
+    Note over Customer, Notif: Scenario: AquaCo refuses a payment that is in flight (hard case 3).<br/>Same flow as Case C of the Pay diagram, shown in detail.<br/>It is also used when Unknown later becomes Failed.
+
+    %% Step 1
+    rect rgb(255, 240, 240)
+        Note over Adapter, Biller: Step 1 - Biller refusal
+        Adapter->>Biller: POST /soap/water/pay (ref: "PL-1002", amount 450.00 EGP)
+        Biller-->>Adapter: SOAP Fault {code: "ERR_AMOUNT_EXCEEDS_BILL"}
+        Adapter-->>Pay: PaymentResult.refused("ERR_AMOUNT_EXCEEDS_BILL", "Payment exceeds bill amount")
+    end
+
+    %% Step 2
+    rect rgb(255, 245, 230)
+        Note over Pay, State: Step 2 - SentToBiller to Failed
+        Pay->>State: transitionTo(Failed, "AquaCo refused: ERR_AMOUNT_EXCEEDS_BILL")
+        State-->>Pay: transition approved and recorded in payment history
+    end
+
+    %% Step 3
+    rect rgb(240, 255, 245)
+        Note over Pay, Audit: Step 3 - Release the hold, then mark Refunded
+        Pay->>Wallet: releaseHold(walletId, 452.50, PL-1002)
+        Note over Wallet: One database transaction:<br/>held -= 452.50 and available += 452.50<br/>Total wallet balance is unchanged
+        Wallet->>Ledger: record(HOLD_RELEASED)
+        Note over Ledger: Balanced entries:<br/>Dr Customer Held 452.50<br/>Cr Customer Available 452.50<br/>Total debits equal total credits
+        Wallet->>Audit: log(HOLD_RELEASED, actor SYSTEM, when, why AquaCo refused)
+        Wallet-->>Pay: hold released
+        Pay->>State: transitionTo(Refunded, "Hold released")
+        State-->>Pay: transition approved and recorded in payment history
+    end
+
+    %% Step 4
+    rect rgb(240, 245, 255)
+        Note over Pay, Customer: Step 4 - Customer notification with retry (hard case 5)
+        Pay-)Notif: publish PaymentFailed(customerId, reason)
+        Notif--)Customer: 📨 Push: payment failed, 452.50 EGP returned to your wallet
+        Notif->>Notif: send SMS through the SMS provider
+        alt SMS delivered
+            Notif--)Customer: 📱 SMS: AquaCo bill payment failed. 452.50 EGP returned to your wallet.
+        else SMS provider is down
+            loop Up to 3 retries
+                Notif->>Notif: retry SMS with backoff
+            end
+            Notif->>Notif: if still failing, mark UNDELIVERED in the notification log
+            Note over Notif: The payment stays Refunded.<br/>Funds are already back in the wallet.
+        end
+    end

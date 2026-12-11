@@ -8,27 +8,42 @@
     "start": "node dist/src/server.js",
     "lint": "eslint .",
     "test": "jest --runInBand --config config/jest.config.ts",
+    "test:unit": "jest --runInBand --config config/jest.config.ts --passWithNoTests tests/unit",
+    "test:integration": "jest --runInBand --config config/jest.config.ts --passWithNoTests tests/integration",
+    "test:e2e": "jest --runInBand --config config/jest.config.ts tests/e2e",
+    "test:cov": "jest --runInBand --config config/jest.config.ts --coverage",
+    "prisma:generate": "prisma generate",
+    "prisma:validate": "prisma validate",
+    "prisma:migrate": "prisma migrate dev",
     "build": "tsc"
   },
+  "prisma": {
+    "schema": "src/infrastructure/database/prisma/schema.prisma"
+  },
   "dependencies": {
+    "@nestjs/common": "^11.0.0",
+    "@nestjs/core": "^11.0.0",
+    "@nestjs/platform-express": "^11.0.0",
+    "@prisma/client": "^6.19.3",
     "dotenv": "^16.4.7",
-    "express": "^5.1.0",
-    "pg": "^8.16.3"
+    "pg": "^8.16.3",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
-    "@types/express": "^5.0.0",
     "@types/jest": "^29.5.0",
     "@types/node": "^22.0.0",
     "@types/pg": "^8.15.0",
     "@types/supertest": "^6.0.0",
     "eslint": "^9.0.0",
     "jest": "^29.7.0",
+    "prisma": "^6.19.3",
     "supertest": "^7.0.0",
     "ts-jest": "^29.2.0",
+    "ts-node": "^10.9.2",
     "tsx": "^4.19.0",
     "typescript": "^5.7.0",
-    "typescript-eslint": "^8.0.0",
-    "ts-node": "^10.9.2"
+    "typescript-eslint": "^8.0.0"
   }
 }

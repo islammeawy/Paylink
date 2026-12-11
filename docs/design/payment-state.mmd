@@ -1,0 +1,58 @@
+stateDiagram-v2
+    direction TB
+
+    [*] --> Initiated : Customer submits payment request
+
+    Initiated : Initiated
+    Initiated : Transient state after the idempotency lock is acquired
+
+    FundsHeld : FundsHeld
+    FundsHeld : Funds moved from available to held balance
+
+    Rejected : Rejected (final)
+    Rejected : Refused before any biller call, no balance change
+
+    SentToBiller : SentToBiller
+    SentToBiller : Request dispatched to the biller adapter
+
+    Completed : Completed (final)
+    Completed : Biller confirmed, held funds charged, fee and commission booked
+
+    Failed : Failed
+    Failed : Biller refused, hold must be released
+
+    Unknown : Unknown
+    Unknown : Biller timed out, funds stay held, no automatic refund
+
+    Refunded : Refunded (final)
+    Refunded : Held funds released back to available balance
+
+    %% Transitions exactly as in Section 2.5 of the brief
+    Initiated --> FundsHeld : Fraud checks pass and wallet has enough funds
+    Initiated --> Rejected : Fraud check fails or funds are insufficient
+
+    FundsHeld --> SentToBiller : Request sent to biller
+
+    SentToBiller --> Completed : Biller confirms
+    SentToBiller --> Failed : Biller refuses
+    SentToBiller --> Unknown : No answer within the timeout
+
+    Unknown --> Completed : Biller later confirms (callback, retry or settlement file)
+    Unknown --> Failed : Biller later refuses, or reconciliation finds no payment
+
+    Failed --> Refunded : Hold released to the wallet
+
+    Rejected --> [*]
+    Completed --> [*]
+    Refunded --> [*]
+
+    note right of Unknown
+        A payment in Unknown is never refunded automatically.
+        Money returns only when the system is sure the biller
+        did not receive it, and only through Failed.
+    end note
+
+    note left of FundsHeld
+        The hold happens before any call to the biller,
+        so the money is reserved before network I/O starts.
+    end note

@@ -44,30 +44,32 @@
 
 ## 2. Verification & Coverage Breakdown
 
-Verified on clean `develop` merge state (`81a8e30` / `342ae57`) with PostgreSQL 17 (`paylink-db`):
+Verified on `docs/student2-patterns-and-report` (`develop` `342ae57` + final `AdminRoleGuard` cleanup) with PostgreSQL 17 (`paylink-db`):
 
 - `npm run lint` (`eslint .`): **0 errors** (hexagonal layer & module boundary checks green)
 - `npm run test:unit`: **14 suites passed, 81 tests passed**
-- `RUN_DB_INTEGRATION=true npm run test:integration`: **4 suites passed, 16 tests passed**
+- `RUN_DB_INTEGRATION=true npm run test:integration`: **4 suites passed, 16 tests passed** (`5` always-on DI/config assertions + `11` DB-gated tests when `RUN_DB_INTEGRATION=true`)
 - `npm run test:e2e`: **4 suites passed, 13 tests passed**
 - `npm run build` (`tsc`): **0 errors**
-- `npm run test:cov` (Full Suite — **22 suites passed, 99 tests passed**):
+- `RUN_DB_INTEGRATION=true npm run test:cov` (Full CI Suite — **22 suites passed, 110 tests passed**; running `npm run test:cov` locally without `RUN_DB_INTEGRATION=true` runs **99** tests):
 
 | Scope | % Stmts | % Branch | % Funcs | % Lines | Status vs >= 70% Gate |
 | :--- | :---: | :---: | :---: | :---: | :--- |
-| **All Files (Repo Total)** | **92.53%** | **80.68%** | **92.78%** | **92.22%** | Exceeds target |
+| **All Files (Repo Total)** | **93.34%** | **82.64%** | **94.07%** | **93.07%** | Exceeds target |
 | `src/modules/biller-catalog/domain` | **88.69%** | 82.43% | 90.69% | **88.69%** | Passes (>= 70%) |
-| `src/modules/biller-catalog/application` | 97.95% | 82.85% | 100.00% | 97.87% | — |
+| `src/modules/biller-catalog/application` | 97.95% | 88.57% | 100.00% | 97.87% | — |
 | `src/modules/biller-catalog/infrastructure` | 83.60% | 68.18% | 88.23% | 82.75% | — |
-| `src/modules/biller-catalog/api` | 97.91% | 78.18% | 93.75% | 97.77% | — |
+| `src/modules/biller-catalog/api` | 98.64% | 71.05% | 91.66% | 98.57% | — |
 | `src/modules/fees-commissions/domain` | **93.46%** | 87.80% | 100.00% | **93.46%** | Passes (>= 70%) |
-| `src/modules/fees-commissions/application` | 98.21% | 93.87% | 100.00% | 98.11% | — |
+| `src/modules/fees-commissions/application` | 98.21% | 95.91% | 100.00% | 98.11% | — |
+| `src/modules/fees-commissions/infrastructure` | 76.81% | 56.52% | 80.95% | 76.11% | — |
 | `src/modules/fees-commissions/api` | 100.00% | 81.25% | 100.00% | 100.00% | — |
 | `src/modules/fraud-checks/domain` | **100.00%** | 95.71% | 100.00% | **100.00%** | Passes (>= 70%) |
 | `src/modules/fraud-checks/application` | 90.00% | 83.78% | 100.00% | 89.74% | — |
-| `src/modules/fraud-checks/infrastructure` | 80.00% | 50.00% | 82.75% | 79.01% | — |
+| `src/modules/fraud-checks/infrastructure` | 81.17% | 50.00% | 86.20% | 80.24% | — |
 | `src/modules/fraud-checks/api` | 100.00% | 75.00% | 100.00% | 100.00% | — |
-| `src/shared/money` & `src/shared/errors` | 100.00% | 96.55%+ | 100.00% | 100.00% | — |
+| `src/shared/security` (`AdminRoleGuard`) | 100.00% | 100.00% | 100.00% | 100.00% | Passes (>= 70%) |
+| `src/shared/money` & `src/shared/errors` | 100.00% | 96.55%+ | 100.00% | 100.00% | Passes (>= 70%) |
 
 ---
 

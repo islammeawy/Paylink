@@ -1,4 +1,6 @@
 import { Module } from "@nestjs/common";
+import { ConsoleAuditLogger } from "../../infrastructure/audit/console-audit-logger";
+import { AUDIT_LOGGER_PORT } from "../../shared/audit";
 import { AdminBillerCatalogController } from "./api/admin-biller-catalog.controller";
 import { BillerCatalogController } from "./api/biller-catalog.controller";
 import {
@@ -15,6 +17,13 @@ import { PrismaBillerCatalogRepository } from "./infrastructure";
     {
       provide: BILLER_CATALOG_REPOSITORY,
       useExisting: PrismaBillerCatalogRepository,
+    },
+    // TODO(audit): Swap ConsoleAuditLogger for the shared transactional Prisma AuditLogger
+    // once Students 1 and 4 add the shared `audit_logs` table.
+    ConsoleAuditLogger,
+    {
+      provide: AUDIT_LOGGER_PORT,
+      useExisting: ConsoleAuditLogger,
     },
     BillerCatalogServiceImpl,
     {

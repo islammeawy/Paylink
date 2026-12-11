@@ -277,5 +277,39 @@ describe("Biller Catalog Domain Rules (RED -> GREEN -> REFACTOR)", () => {
       );
       expect(mobileValid).toEqual({ valid: true, errors: [] });
     });
+
+    it("rejects NaN, Infinity, and -Infinity in numeric input fields and amount validation", () => {
+      const biller = createActiveBiller();
+      const numericFieldService = createActiveService({
+        inputFields: [{ field: "units", type: "number", required: true }],
+      });
+
+      const nonFiniteInputs: unknown[] = [
+        Number.NaN,
+        Number.POSITIVE_INFINITY,
+        Number.NEGATIVE_INFINITY,
+        "NaN",
+        "Infinity",
+        "-Infinity",
+      ];
+
+      for (const badValue of nonFiniteInputs) {
+        const result = numericFieldService.validateRequest(biller, {
+          units: badValue,
+        });
+        expect(result.valid).toBe(false);
+        expect(result.errors).toEqual(
+          expect.arrayContaining([expect.objectContaining({ field: "units" })]),
+        );
+
+        try {
+          numericFieldService.validateAmount(badValue as string | number);
+          throw new Error("Expected ValidationError");
+        } catch (error) {
+          expect(error).toBeInstanceOf(ValidationError);
+          expect((error as ValidationError).statusCode).toBe(422);
+        }
+      }
+    });
   });
 });

@@ -130,7 +130,6 @@ export async function seedBillerCatalog(prisma: PrismaClient): Promise<void> {
       update: {
         name: billerDef.name,
         protocol: billerDef.protocol,
-        isActive: true,
       },
     });
 
@@ -161,7 +160,6 @@ export async function seedBillerCatalog(prisma: PrismaClient): Promise<void> {
           minAmount: new Prisma.Decimal(svcDef.minAmount),
           maxAmount: new Prisma.Decimal(svcDef.maxAmount),
           inputFields: inputFieldsJson,
-          isActive: true,
         },
       });
     }

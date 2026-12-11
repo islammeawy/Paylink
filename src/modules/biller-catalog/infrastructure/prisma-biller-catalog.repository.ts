@@ -5,6 +5,7 @@ import {
   type BillerService as PrismaBillerService,
 } from "@prisma/client";
 import { PrismaService } from "../../../infrastructure/database/prisma.service";
+import { ConflictError } from "../../../shared/errors";
 import type {
   BillerCatalogRepositoryPort,
   BillerServiceWithParentRecord,
@@ -60,23 +61,32 @@ export class PrismaBillerCatalogRepository
   }
 
   async saveBiller(biller: Biller): Promise<Biller> {
-    const saved = await this.prisma.biller.upsert({
-      where: { id: biller.id },
-      create: {
-        id: biller.id,
-        code: biller.code,
-        name: biller.name,
-        protocol: biller.protocol,
-        isActive: biller.isActive,
-      },
-      update: {
-        name: biller.name,
-        protocol: biller.protocol,
-        isActive: biller.isActive,
-      },
-    });
+    try {
+      const saved = await this.prisma.biller.upsert({
+        where: { id: biller.id },
+        create: {
+          id: biller.id,
+          code: biller.code,
+          name: biller.name,
+          protocol: biller.protocol,
+          isActive: biller.isActive,
+        },
+        update: {
+          name: biller.name,
+          protocol: biller.protocol,
+          isActive: biller.isActive,
+        },
+      });
 
-    return PrismaBillerCatalogRepository.toDomainBiller(saved);
+      return PrismaBillerCatalogRepository.toDomainBiller(saved);
+    } catch (error) {
+      PrismaBillerCatalogRepository.rethrowUniqueConstraint(
+        error,
+        `Biller with code "${biller.code}" already exists`,
+        "BILLER_ALREADY_EXISTS",
+        { billerCode: biller.code },
+      );
+    }
   }
 
   async findServiceById(
@@ -143,30 +153,54 @@ export class PrismaBillerCatalogRepository
     const inputFieldsJson =
       service.inputFields as unknown as Prisma.InputJsonValue;
 
-    const saved = await this.prisma.billerService.upsert({
-      where: { id: service.id },
-      create: {
-        id: service.id,
-        billerId: service.billerId,
-        serviceCode: service.serviceCode,
-        name: service.name,
-        category: service.category,
-        minAmount: new Prisma.Decimal(service.minAmount.toFixedString(4)),
-        maxAmount: new Prisma.Decimal(service.maxAmount.toFixedString(4)),
-        inputFields: inputFieldsJson,
-        isActive: service.isActive,
-      },
-      update: {
-        name: service.name,
-        category: service.category,
-        minAmount: new Prisma.Decimal(service.minAmount.toFixedString(4)),
-        maxAmount: new Prisma.Decimal(service.maxAmount.toFixedString(4)),
-        inputFields: inputFieldsJson,
-        isActive: service.isActive,
-      },
-    });
+    try {
+      const saved = await this.prisma.billerService.upsert({
+        where: { id: service.id },
+        create: {
+          id: service.id,
+          billerId: service.billerId,
+          serviceCode: service.serviceCode,
+          name: service.name,
+          category: service.category,
+          minAmount: new Prisma.Decimal(service.minAmount.toFixedString(4)),
+          maxAmount: new Prisma.Decimal(service.maxAmount.toFixedString(4)),
+          inputFields: inputFieldsJson,
+          isActive: service.isActive,
+        },
+        update: {
+          name: service.name,
+          category: service.category,
+          minAmount: new Prisma.Decimal(service.minAmount.toFixedString(4)),
+          maxAmount: new Prisma.Decimal(service.maxAmount.toFixedString(4)),
+          inputFields: inputFieldsJson,
+          isActive: service.isActive,
+        },
+      });
 
-    return PrismaBillerCatalogRepository.toDomainService(saved);
+      return PrismaBillerCatalogRepository.toDomainService(saved);
+    } catch (error) {
+      PrismaBillerCatalogRepository.rethrowUniqueConstraint(
+        error,
+        `Service "${service.serviceCode}" already exists for biller "${service.billerId}"`,
+        "BILLER_SERVICE_ALREADY_EXISTS",
+        { billerId: service.billerId, serviceCode: service.serviceCode },
+      );
+    }
+  }
+
+  private static rethrowUniqueConstraint(
+    error: unknown,
+    message: string,
+    code: string,
+    details: Record<string, unknown>,
+  ): never {
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === "P2002"
+    ) {
+      throw new ConflictError(message, code, details);
+    }
+    throw error;
   }
 
   private static toDomainBiller(row: PrismaBiller): Biller {

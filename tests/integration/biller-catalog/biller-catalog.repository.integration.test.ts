@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { NestFactory } from "@nestjs/core";
 import type { INestApplicationContext } from "@nestjs/common";
 import { AppModule } from "../../../src/app.module";
@@ -7,13 +8,18 @@ import {
   BillerCatalogServiceImpl,
   type BillerCatalogService,
 } from "../../../src/modules/biller-catalog/application";
-import { seedBillerCatalog } from "../../../src/modules/biller-catalog/infrastructure";
-import { ServiceUnavailableError } from "../../../src/shared/errors";
+import { Biller, BillerServiceEntity } from "../../../src/modules/biller-catalog/domain";
+import {
+  PrismaBillerCatalogRepository,
+  seedBillerCatalog,
+} from "../../../src/modules/biller-catalog/infrastructure";
+import { ConflictError, ServiceUnavailableError } from "../../../src/shared/errors";
 
 describe("BillerCatalogModule & PrismaBillerCatalogRepository integration", () => {
   let context: INestApplicationContext;
   let catalogPort: BillerCatalogService;
   let catalogService: BillerCatalogServiceImpl;
+  let repository: PrismaBillerCatalogRepository;
   let prisma: PrismaService;
 
   beforeAll(async () => {
@@ -22,6 +28,7 @@ describe("BillerCatalogModule & PrismaBillerCatalogRepository integration", () =
     });
     catalogPort = context.get<BillerCatalogService>(BILLER_CATALOG_SERVICE);
     catalogService = context.get(BillerCatalogServiceImpl);
+    repository = context.get(PrismaBillerCatalogRepository);
     prisma = context.get(PrismaService);
   });
 
@@ -49,9 +56,43 @@ describe("BillerCatalogModule & PrismaBillerCatalogRepository integration", () =
         }
       });
 
-      it("runs seedBillerCatalog idempotently for ElectroCo, AquaCo, TopUpNet, and NetCo", async () => {
+      it("runs seedBillerCatalog idempotently without reactivating disabled billers or services", async () => {
         await seedBillerCatalog(prisma);
-        await seedBillerCatalog(prisma);
+
+        const netco = await prisma.biller.findUniqueOrThrow({
+          where: { code: "NETCO" },
+          include: { services: true },
+        });
+        const netcoService = netco.services[0];
+
+        try {
+          await prisma.biller.update({
+            where: { id: netco.id },
+            data: { isActive: false },
+          });
+          await prisma.billerService.update({
+            where: { id: netcoService.id },
+            data: { isActive: false },
+          });
+
+          await seedBillerCatalog(prisma);
+
+          const afterReseedBiller = await prisma.biller.findUniqueOrThrow({
+            where: { id: netco.id },
+            include: { services: true },
+          });
+          expect(afterReseedBiller.isActive).toBe(false);
+          expect(afterReseedBiller.services[0].isActive).toBe(false);
+        } finally {
+          await prisma.biller.update({
+            where: { id: netco.id },
+            data: { isActive: true },
+          });
+          await prisma.billerService.update({
+            where: { id: netcoService.id },
+            data: { isActive: true },
+          });
+        }
 
         const active = await catalogPort.listActiveBillers();
         const codes = active.map((b) => b.code);
@@ -70,6 +111,59 @@ describe("BillerCatalogModule & PrismaBillerCatalogRepository integration", () =
           field: "meter_number",
           required: true,
         });
+      });
+
+      it("maps PostgreSQL P2002 unique violations to ConflictError (409) for duplicate biller/service codes", async () => {
+        const dupCode = `DUP_BILLER_${Date.now()}`;
+        createdBillerCodes.push(dupCode);
+
+        const firstBiller = Biller.create({
+          id: randomUUID(),
+          code: dupCode,
+          name: "First Biller",
+          protocol: "REST_JSON",
+          isActive: true,
+        });
+        await repository.saveBiller(firstBiller);
+
+        const duplicateBiller = Biller.create({
+          id: randomUUID(),
+          code: dupCode,
+          name: "Duplicate Biller",
+          protocol: "REST_JSON",
+          isActive: true,
+        });
+        await expect(repository.saveBiller(duplicateBiller)).rejects.toThrow(
+          ConflictError,
+        );
+
+        const firstService = BillerServiceEntity.create({
+          id: randomUUID(),
+          billerId: firstBiller.id,
+          serviceCode: "ELECTRICITY",
+          name: "First Service",
+          category: "ELECTRICITY",
+          minAmount: "5.00",
+          maxAmount: "1000.00",
+          inputFields: [],
+          isActive: true,
+        });
+        await repository.saveService(firstService);
+
+        const duplicateService = BillerServiceEntity.create({
+          id: randomUUID(),
+          billerId: firstBiller.id,
+          serviceCode: "ELECTRICITY",
+          name: "Duplicate Service",
+          category: "ELECTRICITY",
+          minAmount: "5.00",
+          maxAmount: "1000.00",
+          inputFields: [],
+          isActive: true,
+        });
+        await expect(repository.saveService(duplicateService)).rejects.toThrow(
+          ConflictError,
+        );
       });
 
       it("persists admin biller/service lifecycle updates and enforces 503 when disabled", async () => {

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Inject, Injectable, Optional } from "@nestjs/common";
+import { Inject, Injectable } from "@nestjs/common";
 import {
   AUDIT_LOGGER_PORT,
   type AuditLoggerPort,
@@ -38,9 +38,8 @@ export class BillerCatalogServiceImpl implements BillerCatalogService {
   constructor(
     @Inject(BILLER_CATALOG_REPOSITORY)
     private readonly repository: BillerCatalogRepositoryPort,
-    @Optional()
     @Inject(AUDIT_LOGGER_PORT)
-    private readonly auditLogger?: AuditLoggerPort,
+    private readonly auditLogger: AuditLoggerPort,
   ) {}
 
   async listActiveBillers(): Promise<BillerSummaryDto[]> {
@@ -387,9 +386,9 @@ export class BillerCatalogServiceImpl implements BillerCatalogService {
   private async recordAudit(
     entry: Parameters<AuditLoggerPort["record"]>[0],
   ): Promise<void> {
-    if (this.auditLogger) {
-      await this.auditLogger.record(entry);
-    }
+    // TODO(audit-tx): Execute repository write and audit record inside one DB transaction
+    // once Students 1 and 4 add the shared `audit_logs` table (US-25 / Rule 5).
+    await this.auditLogger.record(entry);
   }
 
   private static toServiceConfigDto(

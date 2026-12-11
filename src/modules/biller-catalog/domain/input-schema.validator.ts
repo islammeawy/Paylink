@@ -143,12 +143,17 @@ export class InputSchemaValidator {
     label: string,
   ): InputValidationError | null {
     if (schema.type === "number") {
-      const isNumericString =
+      const isFiniteNumber =
+        typeof rawValue === "number" && Number.isFinite(rawValue);
+      const isFiniteNumericString =
         typeof rawValue === "string" &&
         rawValue.trim().length > 0 &&
-        !Number.isNaN(Number(rawValue));
-      if (typeof rawValue !== "number" && !isNumericString) {
-        return { field: schema.field, message: `${label} must be numeric` };
+        Number.isFinite(Number(rawValue.trim()));
+      if (!isFiniteNumber && !isFiniteNumericString) {
+        return {
+          field: schema.field,
+          message: `${label} must be a finite number`,
+        };
       }
       return null;
     }

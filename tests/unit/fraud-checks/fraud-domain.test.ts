@@ -208,8 +208,8 @@ describe("Fraud Checks Domain Rules & Ordering (RED -> GREEN -> REFACTOR)", () =
       const exactBoundary = engine.evaluate({
         customerId: "cust-basic",
         userTier: "BASIC",
-        billAmount: "0.10",
-        dailyUsedAmount: "4999.90",
+        billAmount: "5.00",
+        dailyUsedAmount: "4995.00",
         recentAttemptsInWindow: 0,
         rules: defaultRules,
         now,

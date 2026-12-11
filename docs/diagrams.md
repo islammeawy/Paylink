@@ -232,12 +232,8 @@ classDiagram
         +UserTier tier
         +UserStatus status
         +UserRole role
-        +DateTime blockedUntil
         +DateTime createdAt
         +upgradeToVerified(nationalId: String)
-        +block(reason: String)
-        +unblock()
-        +isBlocked() Boolean
     }
 
     class Wallet {
@@ -325,22 +321,36 @@ classDiagram
         +isValid(hash: String) Boolean
     }
 
-    %% Biller Subsystem & Adapter / Factory Patterns
+    %% Biller Catalog & Biller Integration (Adapter / Factory)
     class Biller {
         +UUID id
         +String code
         +String name
-        +BillerProtocol protocol
+        +String protocol
         +Boolean isActive
+        +DateTime createdAt
+        +DateTime updatedAt
     }
 
     class BillerService {
         +UUID id
         +UUID billerId
-        +String serviceName
-        +String validationPattern
+        +String serviceCode
+        +String name
+        +BillerCategory category
+        +Decimal minAmount
+        +Decimal maxAmount
+        +List~InputFieldSchema~ inputFields
         +Boolean isActive
-        +validateInput(reference: String) Boolean
+        +validateInput(inputs: Map) Boolean
+        +validateAmount(amount: Decimal) Boolean
+    }
+
+    class BillerCatalogService {
+        <<interface>>
+        +listActiveBillers() List~BillerSummaryDto~
+        +getServiceConfig(serviceId: String) BillerServiceConfigDto
+        +validatePaymentInput(cmd: ValidatePaymentInputCommand) PaymentInputValidationResult
     }
 
     class BillerAdapterFactory {
@@ -376,12 +386,12 @@ classDiagram
     BillerAdapter <|.. TopUpNetAdapter
     BillerAdapterFactory ..> BillerAdapter : creates
 
-    %% Operations, Configuration, Audit & Disputes
+    %% Fees & Commissions Subsystem (Strategy Pattern)
     class SystemConfig {
-        +String configKey
-        +String configValue
+        +String key
+        +String value
         +String description
-        +UUID updatedBy
+        +String updatedBy
         +DateTime updatedAt
         +getInt() Int
         +getDecimal() Decimal
@@ -389,18 +399,115 @@ classDiagram
 
     class FeeConfiguration {
         +UUID id
-        +UUID billerServiceId
-        +String feeType
-        +Decimal fixedAmount
+        +UUID serviceId
+        +FeeStrategyType strategyType
+        +Decimal fixedFee
         +Decimal percentageRate
-        +Decimal minAmount
+        +Decimal minFee
         +Decimal tierThreshold
+        +Decimal feeUpToThreshold
         +Decimal feeAboveThreshold
-        +DateTime promoStartDate
-        +DateTime promoEndDate
-        +calculateFee(amount: Decimal) Decimal
+        +Boolean isActive
     }
 
+    class Promotion {
+        +UUID id
+        +UUID billerId
+        +DateTime startDate
+        +DateTime endDate
+        +Boolean isActive
+        +isEffectiveAt(now: DateTime) Boolean
+    }
+
+    class FeeCalculator {
+        <<interface>>
+        +calculateFee(cmd: CalculateFeeCommand) FeeCalculationResult
+        +calculateAgentCommission(cmd: CalculateCommissionCommand) AgentCommissionResult
+    }
+
+    class FeeStrategy {
+        <<interface>>
+        +calculate(billAmount: Decimal, config: FeeConfiguration) Decimal
+    }
+
+    class FixedFeeStrategy {
+        +calculate(billAmount: Decimal, config: FeeConfiguration) Decimal
+    }
+
+    class PercentageWithMinFeeStrategy {
+        +calculate(billAmount: Decimal, config: FeeConfiguration) Decimal
+    }
+
+    class TieredFeeStrategy {
+        +calculate(billAmount: Decimal, config: FeeConfiguration) Decimal
+    }
+
+    class PromotionPolicy {
+        +isZeroFeeActive(billerId: String, now: DateTime) Boolean
+    }
+
+    FeeStrategy <|.. FixedFeeStrategy
+    FeeStrategy <|.. PercentageWithMinFeeStrategy
+    FeeStrategy <|.. TieredFeeStrategy
+    FeeCalculator ..> FeeStrategy : selects
+    FeeCalculator ..> PromotionPolicy : applies
+
+    %% Fraud Checks Subsystem (Chain of Responsibility Pattern)
+    class FraudChecker {
+        <<interface>>
+        +evaluate(context: FraudEvaluationContext) FraudCheckResult
+        +isAccountBlocked(customerId: String, now: DateTime) AccountBlockStatus
+    }
+
+    class FraudCheckHandler {
+        <<abstract>>
+        #FraudCheckHandler next
+        +setNext(handler: FraudCheckHandler) FraudCheckHandler
+        +handle(context: FraudEvaluationContext) FraudCheckResult
+    }
+
+    class BlockedAccountHandler {
+        +handle(context: FraudEvaluationContext) FraudCheckResult
+    }
+
+    class VelocityLimitHandler {
+        +handle(context: FraudEvaluationContext) FraudCheckResult
+    }
+
+    class SinglePaymentBoundsHandler {
+        +handle(context: FraudEvaluationContext) FraudCheckResult
+    }
+
+    class DailyLimitHandler {
+        +handle(context: FraudEvaluationContext) FraudCheckResult
+    }
+
+    class FraudBlock {
+        +UUID id
+        +String customerId
+        +FraudBlockType blockType
+        +String reason
+        +String blockedBy
+        +DateTime blockedUntil
+        +Boolean isActive
+    }
+
+    class VelocityAttempt {
+        +UUID id
+        +String customerId
+        +DateTime attemptedAt
+    }
+
+    FraudCheckHandler <|-- BlockedAccountHandler
+    FraudCheckHandler <|-- VelocityLimitHandler
+    FraudCheckHandler <|-- SinglePaymentBoundsHandler
+    FraudCheckHandler <|-- DailyLimitHandler
+    FraudCheckHandler o-- FraudCheckHandler : next
+    FraudChecker ..> FraudCheckHandler : executes
+    BlockedAccountHandler ..> FraudBlock : checks
+    VelocityLimitHandler ..> VelocityAttempt : records
+
+    %% Audit, Disputes, Settlement & Notifications
     class AuditLog {
         +UUID id
         +String actorId
@@ -508,9 +615,13 @@ classDiagram
     User "1" -- "1" UserStatus : governed_by
     User "1" -- "1" UserRole : authorized_as
     Biller "1" *-- "1..*" BillerService : offers
-    BillerService "1" -- "1" FeeConfiguration : configured_with
+    Biller "1" -- "0..*" Promotion : runs
+    BillerService "1" -- "0..*" FeeConfiguration : configured_with
     Payment --> BillerService : targets
     Payment --> BillInquiry : binds_quoted_fee
+    Payment ..> BillerCatalogService : validates_via
+    Payment ..> FeeCalculator : quotes_via
+    Payment ..> FraudChecker : checks_via
     Biller --> BillerAdapter : uses
     Payment "1" -- "0..1" RefundRequest : subject_to
     Payment "1" -- "0..*" NotificationLog : triggers
@@ -523,11 +634,12 @@ classDiagram
 - **Audit-Backed State Transitions:** The `Payment` entity maintains an immutable collection of `StateTransition` records capturing `fromState`, `toState`, `cause`, `actor`, and timestamps, fully satisfying support investigation requirements (US-21).
 - **Inquiry-Fee Binding:** Payments maintain a direct reference to a `BillInquiry` record (`inquiryId`), guaranteeing that the fee quoted to the customer remains immutable during execution even if administrative rules change concurrently (resolving Ambiguity 11).
 
-### 3.3 Pattern Alignment (Adapter, Factory, State, Strategy)
+### 3.3 Pattern Alignment (Adapter, Factory, State, Strategy, Chain of Responsibility)
 - **Adapter Pattern:** `BillerAdapter` abstracts the heterogeneous transport mechanisms (REST/JSON for ElectroCo, SOAP/XML for AquaCo, and Webhooks for TopUpNet).
 - **Factory Pattern:** `BillerAdapterFactory` encapsulates adapter instantiation based on biller configuration, enabling zero-code extension for new billers (Hard Case #8).
 - **State Pattern:** `PaymentStateMachine` governs permissible lifecycles, ensuring terminal states (`Completed`, `Rejected`, `Refunded`) cannot be altered and permitting transition paths including `Unknown -> Failed` and `Unknown -> Completed`.
-- **Strategy Pattern:** `FeeConfiguration` computes fixed fees, percentage rates with minimum bounds, tiered internet brackets, and promotional date-window overrides.
+- **Strategy Pattern:** `FeeStrategy` (`FixedFeeStrategy`, `PercentageWithMinFeeStrategy`, `TieredFeeStrategy`) combined with `PromotionPolicy` computes exact decimal fees (`ROUND_HALF_UP`) and agent commissions without modifying core orchestrator logic.
+- **Chain of Responsibility Pattern:** `FraudCheckHandler` links `BlockedAccountHandler -> VelocityLimitHandler -> SinglePaymentBoundsHandler -> DailyLimitHandler`, short-circuiting on the first failure with a canonical rejection code.
 
 ---
 
@@ -543,23 +655,21 @@ erDiagram
     USERS ||--o{ PAYMENTS : "initiates"
     USERS ||--o{ IDEMPOTENCY_KEYS : "owns"
     USERS ||--o{ BILL_INQUIRIES : "inquires"
-    USERS ||--o{ SYSTEM_CONFIGS : "updates"
-    
+
     WALLETS ||--o{ LEDGER_ENTRIES : "contains"
-    
+
     PAYMENTS ||--o{ LEDGER_TRANSACTIONS : "generates"
     LEDGER_TRANSACTIONS ||--|{ LEDGER_ENTRIES : "balances"
-    
+
     PAYMENTS ||--o{ PAYMENT_STATE_HISTORY : "tracks"
     PAYMENTS ||--o| REFUND_REQUESTS : "can have"
     PAYMENTS ||--o{ NOTIFICATION_LOGS : "triggers"
     BILL_INQUIRIES ||--o| PAYMENTS : "locks_fee_for"
-    
+
     BILLERS ||--|{ BILLER_SERVICES : "provides"
-    BILLER_SERVICES ||--o{ PAYMENTS : "targeted_by"
+    BILLERS ||--o{ PROMOTIONS : "runs"
     BILLER_SERVICES ||--o{ FEE_CONFIGURATIONS : "configured_with"
-    BILLER_SERVICES ||--o{ BILL_INQUIRIES : "subject_of"
-    
+
     BILLERS ||--o{ SETTLEMENT_FILES : "submits"
     SETTLEMENT_FILES ||--o{ SETTLEMENT_RECORDS : "contains"
 
@@ -571,7 +681,6 @@ erDiagram
         string tier
         string status
         string role
-        timestamp blocked_until
         timestamp created_at
     }
 
@@ -607,7 +716,7 @@ erDiagram
         string idempotency_key
         uuid customer_id FK
         uuid agent_id FK
-        uuid service_id FK
+        string service_id
         uuid inquiry_id FK
         decimal bill_amount
         decimal fee_amount
@@ -631,7 +740,7 @@ erDiagram
     BILL_INQUIRIES {
         uuid id PK
         uuid customer_id FK
-        uuid service_id FK
+        string service_id
         string bill_reference
         decimal bill_amount
         decimal fee_amount
@@ -654,35 +763,73 @@ erDiagram
         string name
         string protocol
         boolean is_active
+        timestamp created_at
+        timestamp updated_at
     }
 
     BILLER_SERVICES {
         uuid id PK
         uuid biller_id FK
-        string service_name
-        string validation_pattern
+        string service_code
+        string name
+        string category
+        decimal min_amount
+        decimal max_amount
+        json input_fields
         boolean is_active
+        timestamp created_at
+        timestamp updated_at
     }
 
     FEE_CONFIGURATIONS {
         uuid id PK
-        uuid biller_service_id FK
-        string fee_type
-        decimal fixed_amount
+        uuid service_id FK
+        string strategy_type
+        decimal fixed_fee
         decimal percentage_rate
-        decimal min_amount
+        decimal min_fee
         decimal tier_threshold
+        decimal fee_up_to_threshold
         decimal fee_above_threshold
-        timestamp promo_start_date
-        timestamp promo_end_date
+        boolean is_active
+        timestamp created_at
+        timestamp updated_at
+    }
+
+    PROMOTIONS {
+        uuid id PK
+        uuid biller_id FK
+        timestamp start_date
+        timestamp end_date
+        boolean is_active
+        timestamp created_at
+        timestamp updated_at
     }
 
     SYSTEM_CONFIGS {
-        string config_key PK
-        string config_value
+        string key PK
+        string value
         string description
-        uuid updated_by FK
+        string updated_by
         timestamp updated_at
+    }
+
+    FRAUD_BLOCKS {
+        uuid id PK
+        string customer_id
+        string block_type
+        string reason
+        string blocked_by
+        timestamp blocked_until
+        boolean is_active
+        timestamp created_at
+        timestamp updated_at
+    }
+
+    VELOCITY_ATTEMPTS {
+        uuid id PK
+        string customer_id
+        timestamp attempted_at
     }
 
     AUDIT_LOGS {
@@ -739,9 +886,9 @@ erDiagram
     }
 ```
 
-### 4.2 Relational Schema Specifications (17 Tables)
-The relational schema comprises **17 normalized tables**, fully exceeding the 10-table requirement set by Section 3.4 of the brief:
-1. `USERS`: Core identities, tier classification (`BASIC`/`VERIFIED`), authorization role (`CUSTOMER`/`AGENT`/`SUPPORT`/`ADMIN`), and persistent `blocked_until` timestamps for fraud velocity locks.
+### 4.2 Relational Schema Specifications (20 Tables)
+The relational schema comprises **20 normalized tables** respecting strict module table ownership (Rule 4), exceeding the 10-table requirement set by Section 3.4 of the brief:
+1. `USERS`: Core identities, tier classification (`BASIC`/`VERIFIED`), and authorization role (`CUSTOMER`/`AGENT`/`SUPPORT`/`ADMIN`).
 2. `WALLETS`: Dual balances (`available_balance`, `held_balance`) in exact `DECIMAL(18, 4)`.
 3. `LEDGER_TRANSACTIONS`: Header record grouping balancing entries for each monetary movement.
 4. `LEDGER_ENTRIES`: Granular debit and credit lines linked to specific wallets and accounting codes.
@@ -750,14 +897,17 @@ The relational schema comprises **17 normalized tables**, fully exceeding the 10
 7. `BILL_INQUIRIES`: Pre-payment quote ledger locking quoted fees against runtime configuration updates (Ambiguity 11).
 8. `IDEMPOTENCY_KEYS`: Deduplication cache with composite primary key `(customer_id, idem_key)` and SHA-256 payload hashes.
 9. `BILLERS`: Utility entities (ElectroCo, AquaCo, TopUpNet, NetCo) and integration protocols.
-10. `BILLER_SERVICES`: Granular service catalog items defining input validation regex constraints.
-11. `FEE_CONFIGURATIONS`: Rules engine parameters supporting flat fees, percentage rates, tiered internet thresholds (`tier_threshold`, `fee_above_threshold`), and promotional dates.
-12. `SYSTEM_CONFIGS`: Key-value runtime configuration repository for limits, timeouts, rounding modes, and retry delays (US-24).
-13. `AUDIT_LOGS`: Append-only compliance log capturing user and system actions, old/new value diffs, and rationale (US-25).
-14. `REFUND_REQUESTS`: Customer dispute submissions and back-office review workflows (US-27).
-15. `SETTLEMENT_FILES`: Batch settlement file metadata submitted by external billers (US-26).
-16. `SETTLEMENT_RECORDS`: Individual line items extracted from settlement CSV files compared against PayLink ledgers.
-17. `NOTIFICATION_LOGS`: Multi-channel notification delivery tracker recording retry counters and undelivered states (US-23).
+10. `BILLER_SERVICES`: Granular service catalog items with `service_code`, `category`, `min_amount`, `max_amount`, and JSON `input_fields` schemas.
+11. `FEE_CONFIGURATIONS`: Strategy parameters supporting fixed fees, percentage rates with minimum bounds, and tiered internet thresholds (`tier_threshold`, `fee_up_to_threshold`, `fee_above_threshold`).
+12. `PROMOTIONS`: Biller-level zero-fee promotion windows (`start_date`, `end_date`, `is_active`) supporting one active promotion at a time.
+13. `SYSTEM_CONFIGS`: Key-value runtime configuration repository for limits, timeouts, rounding modes, and retry delays (US-24).
+14. `FRAUD_BLOCKS`: Module-owned account block state (`MANUAL` and `VELOCITY` 10-minute blocks with `blocked_until`) isolating fraud-check state from `USERS`.
+15. `VELOCITY_ATTEMPTS`: Module-owned sliding-window timestamps used by `VelocityLimitHandler` without querying `PAYMENTS`.
+16. `AUDIT_LOGS`: Append-only compliance log capturing user and system actions, old/new value diffs, and rationale (US-25).
+17. `REFUND_REQUESTS`: Customer dispute submissions and back-office review workflows (US-27).
+18. `SETTLEMENT_FILES`: Batch settlement file metadata submitted by external billers (US-26).
+19. `SETTLEMENT_RECORDS`: Individual line items extracted from settlement CSV files compared against PayLink ledgers.
+20. `NOTIFICATION_LOGS`: Multi-channel notification delivery tracker recording retry counters and undelivered states (US-23).
 
 ### 4.3 Financial Integrity & Concurrency Constraints
 - **Composite Idempotency Keys:** `IDEMPOTENCY_KEYS` enforces a composite primary key on `(customer_id, idem_key)`. In addition, `PAYMENTS` enforces a unique database constraint on `(customer_id, idempotency_key)` to eliminate multi-threaded double-debit vulnerabilities.
@@ -818,8 +968,8 @@ sequenceDiagram
         State-->>API: Payment created in 'Initiated' state
 
         %% Fraud & Limit Checks
-        API->>Fraud: validatePayment(customerId, amount=352.50)
-        Note over Fraud: 1. Account status != BLOCKED<br/>2. Amount within [5, 10000] EGP<br/>3. Daily spending < 5,000 EGP (Basic)<br/>4. Velocity: <= 5 payments in 60s
+        API->>Fraud: evaluate({customerId, userTier, billAmount: "350.00", dailyUsedAmount, isIdempotentReplay: false})
+        Note over Fraud: 1. BlockedAccountHandler (manual or active 10m velocity block)<br/>2. VelocityLimitHandler (> 5 attempts in 60s -> 10m block)<br/>3. SinglePaymentBoundsHandler (5.00 to 10,000.00 EGP inclusive)<br/>4. DailyLimitHandler (Completed + in-flight <= 5000 BASIC / 30000 VERIFIED, UTC day)
         alt Fraud / Limit Validation Fails
             Fraud-->>API: Rejected (e.g., Velocity exceeded > 5 in 60s)
             API->>State: transitionTo(Rejected, cause)
@@ -901,8 +1051,8 @@ The payment pipeline strictly executes through three distinct operational phases
 #### Phase 1: Bill Inquiry & Fee Estimation (Section 2.2, Steps 2 & 3; US-08)
 1. **Catalog Resolution & Adapter Lookup:** Customer queries a utility bill by supplying bill reference identifiers (meter number `123456`). `PaymentController` calls `BillerAdapterFactory.getAdapter("ELECTROCO")`, returning `ElectroCoAdapter`.
 2. **Upstream Debt Inquiry:** The adapter dispatches a synchronous REST request to ElectroCo's API. ElectroCo responds in < 1s with an outstanding debt of `350.00 EGP`.
-3. **Fee Calculation Strategy (Section 2.6):** The system invokes `FeeConfiguration.calculateFee(350.00)`:
-   - Electricity/Water rule: Fixed `2.50 EGP`.
+3. **Fee Calculation Strategy (Section 2.6):** The system invokes `FeeCalculator.calculateFee({billerId, serviceId, billAmount})`:
+   - Electricity/Water rule: `FixedFeeStrategy` (`2.50 EGP`), checked against `PromotionPolicy` (`ROUND_HALF_UP`).
    - Total Quoted Amount: `350.00 + 2.50 = 352.50 EGP`.
 4. **Inquiry Ledger Lock:** The inquiry response is stored in `BILL_INQUIRIES` with an expiration window (e.g., 15 minutes) and returned to the customer.
 
@@ -912,11 +1062,11 @@ The payment pipeline strictly executes through three distinct operational phases
    - If the key is currently locked by a concurrent in-flight worker, HTTP `409 Conflict` is returned.
    - If new, an atomic distributed lock is acquired.
 6. **Payment Entity Creation:** The payment record is created in the initial state `Initiated`.
-7. **Fraud & Business Rule Verification (Section 2.6, US-19, US-20):**
-   - **Account Status:** Checks `USERS.status == ACTIVE` and `USERS.blocked_until <= now()`.
-   - **Single Transaction Bounds:** Validates `5.00 EGP <= amount <= 10,000.00 EGP`.
-   - **Daily Cumulative Limit:** Calculates the sum of completed and pending payments within the current calendar day. Ensures `daily_sum + 352.50 <= 5,000.00 EGP` for `BASIC` accounts (`30,000.00 EGP` for `VERIFIED`).
-   - **Velocity Throttle:** Checks count of payments initiated by this user in the preceding 60 seconds. If count > 5, account is blocked for 10 minutes (`USERS.blocked_until = now() + 10m`), payment transitions `Initiated -> Rejected`, and HTTP `422` is returned.
+7. **Fraud & Business Rule Verification (Section 2.6, US-19, US-20 — Chain of Responsibility):**
+   - **Account Block Check (`BlockedAccountHandler`):** Checks `FRAUD_BLOCKS` for active `MANUAL` or `VELOCITY` (`blocked_until > now()`) blocks.
+   - **Velocity Throttle (`VelocityLimitHandler`):** Records non-replayed payment attempts in `VELOCITY_ATTEMPTS` and checks count in the preceding 60 seconds. If count > 5, a 10-minute `VELOCITY` block is written to `FRAUD_BLOCKS`, payment transitions `Initiated -> Rejected`, and HTTP `422` is returned.
+   - **Single Transaction Bounds (`SinglePaymentBoundsHandler`):** Validates `5.00 EGP <= billAmount <= 10,000.00 EGP` inclusive (and service-level bounds via `BillerCatalogService`).
+   - **Daily Cumulative Limit (`DailyLimitHandler`):** Evaluates `dailyUsedAmount + billAmount <= 5,000.00 EGP` for `BASIC` (`30,000.00 EGP` for `VERIFIED`) across `Completed` and in-flight payments on the UTC calendar day (fees excluded).
 8. **Pre-Authorization Funds Reservation (US-12, Hard Case #4):**
    - The system acquires a pessimistic row lock (`SELECT ... FOR UPDATE`) on the user's `WALLETS` record.
    - Verifies `available_balance >= 352.50 EGP`. If insufficient, state transitions `Initiated -> Rejected`.
@@ -1231,14 +1381,14 @@ As part of the design integration, Student 3 performed a comprehensive consisten
 | **US-14** | Biller Timeout & Retry Rules | `Payment`, `PaymentStateMachine` | `PAYMENTS`, `PAYMENT_STATE_HISTORY` | Class, ER, Sequence Payment, State Diagram | `UC23` |
 | **US-15** | Multi-Protocol Adapters | `BillerAdapterFactory`, `BillerAdapter` | `BILLERS` | Use Case, Class, ER, Sequence Payment | `UC12` |
 | **US-16** | TopUpNet Async Webhook | `TopUpNetAdapter` | `PAYMENTS`, `PAYMENT_STATE_HISTORY` | Use Case, Class, ER, State Diagram | `UC14` |
-| **US-17** | Service Fees & Promotions | `FeeConfiguration` | `FEE_CONFIGURATIONS` | Use Case, Class, ER, Sequence Payment | `UC6`, `UC7` |
-| **US-18** | Agent Payment & Commission | `Payment`, `Wallet` | `PAYMENTS`, `WALLETS`, `LEDGER_TRANSACTIONS` | Use Case, Class, ER, Sequence Payment | `UC8` |
-| **US-19** | Single & Daily Limit Checks | `Payment`, `SystemConfig` | `USERS`, `PAYMENTS`, `SYSTEM_CONFIGS` | Use Case, Class, ER, Sequence Payment | `UC10` |
-| **US-20** | Velocity Fraud Check & Block | `User`, `Payment` | `USERS.blocked_until`, `PAYMENTS` | Use Case, Class, ER, Sequence Payment | `UC10` |
+| **US-17** | Service Fees & Promotions | `FeeStrategy`, `FeeConfiguration`, `Promotion` | `FEE_CONFIGURATIONS`, `PROMOTIONS` | Use Case, Class, ER, Sequence Payment | `UC6`, `UC7` |
+| **US-18** | Agent Payment & Commission | `FeeCalculator`, `Payment`, `Wallet` | `PAYMENTS`, `WALLETS`, `LEDGER_TRANSACTIONS` | Use Case, Class, ER, Sequence Payment | `UC8` |
+| **US-19** | Single & Daily Limit Checks | `FraudChecker`, `SinglePaymentBoundsHandler`, `DailyLimitHandler`, `SystemConfig` | `SYSTEM_CONFIGS`, `PAYMENTS` | Use Case, Class, ER, Sequence Payment | `UC10` |
+| **US-20** | Velocity Fraud Check & Block | `FraudChecker`, `VelocityLimitHandler`, `FraudBlock`, `VelocityAttempt` | `FRAUD_BLOCKS`, `VELOCITY_ATTEMPTS` | Use Case, Class, ER, Sequence Payment | `UC10` |
 | **US-21** | Support Transaction Search | `Payment`, `StateTransition` | `PAYMENTS`, `PAYMENT_STATE_HISTORY`, `NOTIFICATION_LOGS` | Use Case, Class, ER, State Diagram | `UC15` |
-| **US-22** | Support Account Block/Unblock | `User`, `AuditLog` | `USERS`, `AUDIT_LOGS` | Use Case, Class, ER | `UC16` |
+| **US-22** | Support Account Block/Unblock | `FraudBlock`, `AuditLog` | `FRAUD_BLOCKS`, `AUDIT_LOGS` | Use Case, Class, ER | `UC16` |
 | **US-23** | Payment Notifications & Retry | `NotificationLog` | `NOTIFICATION_LOGS` | Use Case, Class, ER, Sequence Payment, Sequence Refund | `UC24` |
-| **US-24** | Runtime Configurations | `SystemConfig`, `FeeConfiguration` | `SYSTEM_CONFIGS`, `FEE_CONFIGURATIONS` | Use Case, Class, ER | `UC20` |
+| **US-24** | Runtime Configurations | `SystemConfig`, `FeeConfiguration`, `Promotion` | `SYSTEM_CONFIGS`, `FEE_CONFIGURATIONS`, `PROMOTIONS` | Use Case, Class, ER | `UC20` |
 | **US-25** | Immutable Audit Logging | `AuditLog` | `AUDIT_LOGS` | Use Case, Class, ER, Sequence Refund | `UC25` |
 | **US-26** | Nightly Settlement Recon | `SettlementFile`, `SettlementRecord` | `SETTLEMENT_FILES`, `SETTLEMENT_RECORDS` | Use Case, Class, ER, State Diagram | `UC21` |
 | **US-27** | Refund Request & Support Review | `RefundRequest` | `REFUND_REQUESTS`, `LEDGER_TRANSACTIONS` | Use Case, Class, ER | `UC17`, `UC18` |

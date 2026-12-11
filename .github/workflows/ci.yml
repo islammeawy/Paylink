@@ -54,6 +54,9 @@ jobs:
       - name: Generate and validate Prisma client
         run: npm run prisma:generate && npm run prisma:validate
 
+      - name: Apply Prisma database migrations
+        run: npx prisma migrate deploy
+
       - name: Lint and check module boundaries
         run: npm run lint
 

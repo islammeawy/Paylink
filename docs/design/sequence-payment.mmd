@@ -24,8 +24,8 @@ sequenceDiagram
         Adapter->>Biller: POST /bills/inquire {meter: "123456"}
         Biller-->>Adapter: 200 OK {billAmount: 350.00, status: "DUE"}
         Adapter-->>Pay: InquiryResult(350.00 EGP)
-        Pay->>Fees: calculateFee("ELECTROCO", 350.00)
-        Fees-->>Pay: fee = 2.50 EGP (fixed rule from configuration, no promotion active)
+        Pay->>Fees: calculateFee({billerId, serviceId, billAmount: "350.00"})
+        Fees-->>Pay: fee = 2.50 EGP (FixedFeeStrategy + PromotionPolicy check, HALF_UP)
         Pay->>Pay: save inquiry (inquiryId, amount 350.00, fee 2.50)
         Pay-->>Customer: 200 OK {inquiryId, billAmount: 350.00, fee: 2.50, total: 352.50}
     end
@@ -50,13 +50,13 @@ sequenceDiagram
         Pay->>State: createPayment(PL-9988)
         State-->>Pay: state = Initiated
 
-        Pay->>Fraud: validate(customerId, amount 350.00)
-        Note over Fraud: Chain of rules:<br/>1. Account is not BLOCKED<br/>2. Amount between 5 and 10000 EGP<br/>3. Daily total within limit (basic 5000, verified 30000)<br/>4. Velocity: more than 5 payments in 60s blocks account for 10 min
+        Pay->>Fraud: evaluate({customerId, userTier, billAmount: "350.00", dailyUsedAmount, isIdempotentReplay: false})
+        Note over Fraud: Chain of Responsibility order:<br/>1. BlockedAccountHandler (manual or active 10m velocity block)<br/>2. VelocityLimitHandler (> 5 attempts in 60s -> 10m block)<br/>3. SinglePaymentBoundsHandler (5.00 to 10,000.00 EGP inclusive)<br/>4. DailyLimitHandler (Completed + in-flight <= 5000 BASIC / 30000 VERIFIED, UTC day)
         break A fraud or limit rule fails
-            Fraud-->>Pay: Rejected(reason)
-            Pay->>State: transitionTo(Rejected, reason)
-            Pay->>Idemp: storeResponse(key, 422, reason)
-            Pay-->>Customer: 422 {state: "Rejected", reason: ACCOUNT_BLOCKED or LIMIT_EXCEEDED or VELOCITY_BLOCKED}
+            Fraud-->>Pay: Rejected(reasonCode)
+            Pay->>State: transitionTo(Rejected, reasonCode)
+            Pay->>Idemp: storeResponse(key, 422, reasonCode)
+            Pay-->>Customer: 422 {state: "Rejected", reason: ACCOUNT_BLOCKED | VELOCITY_LIMIT_EXCEEDED | BELOW_MINIMUM_PAYMENT_AMOUNT | EXCEEDS_MAXIMUM_PAYMENT_LIMIT | DAILY_LIMIT_EXCEEDED}
         end
         Fraud-->>Pay: all rules passed
 
@@ -92,8 +92,8 @@ sequenceDiagram
             Wallet->>Ledger: record(BILL_PAYMENT)
             Note over Ledger: Balanced entries:<br/>Dr Customer Held 352.50<br/>Cr Biller Payable 350.00<br/>Cr Fee Income 2.50
             opt Payment made at an agent terminal
-                Pay->>Fees: calculateCommission(fee 2.50)
-                Fees-->>Pay: 1.00 EGP (40 percent of the fee)
+                Pay->>Fees: calculateAgentCommission({feeAmount: "2.50"})
+                Fees-->>Pay: 1.00 EGP (40% of service fee, HALF_UP)
                 Pay->>Wallet: creditAgent(agentWalletId, 1.00)
                 Wallet->>Ledger: record(AGENT_COMMISSION)<br/>Dr Fee Income 1.00 / Cr Agent Wallet 1.00
             end

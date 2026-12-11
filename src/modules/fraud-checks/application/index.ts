@@ -15,7 +15,10 @@ export {
 } from "./fraud-checks.repository.port";
 export type {
   FraudChecksRepositoryPort,
+  FraudEvaluationTxRepository,
   ListFraudBlocksFilter,
+  PartialFraudLimitsUpdate,
+  UpdateFraudLimitsResult,
 } from "./fraud-checks.repository.port";
 export type {
   ActorContext,

@@ -21,16 +21,48 @@ export interface ListFraudBlocksFilter {
   activeOnly?: boolean;
 }
 
+export interface FraudEvaluationTxRepository {
+  loadLimitsConfig(): Promise<FraudLimitsConfig>;
+  findEffectiveBlock(customerId: string, now: Date): Promise<FraudBlock | null>;
+  countVelocityAttemptsSince(
+    customerId: string,
+    windowStart: Date,
+    now: Date,
+  ): Promise<number>;
+  recordVelocityAttempt(customerId: string, attemptedAt: Date): Promise<void>;
+  createBlock(block: FraudBlock): Promise<FraudBlock>;
+}
+
+export interface PartialFraudLimitsUpdate {
+  basicDailyLimit?: string;
+  verifiedDailyLimit?: string;
+  minPaymentAmount?: string;
+  maxPaymentAmount?: string;
+  velocityMaxAttempts?: number;
+  velocityWindowSeconds?: number;
+  velocityBlockMinutes?: number;
+}
+
+export interface UpdateFraudLimitsResult {
+  previous: FraudLimitsConfig;
+  updated: FraudLimitsConfig;
+}
+
 /**
  * Persistence boundary for Student 2's Fraud Checks module.
  * Owns only `fraud_blocks`, `velocity_attempts`, and `system_configs` (`limits.*`, `fraud.*`).
  */
 export interface FraudChecksRepositoryPort {
   loadLimitsConfig(): Promise<FraudLimitsConfig>;
-  saveLimitsConfig(
-    config: FraudLimitsConfig,
+  updateLimitsAtomically(
+    patch: PartialFraudLimitsUpdate,
+    computeNextConfig: (current: FraudLimitsConfig) => FraudLimitsConfig,
     updatedBy?: string,
-  ): Promise<FraudLimitsConfig>;
+  ): Promise<UpdateFraudLimitsResult>;
+  runEvaluationInCustomerLock<T>(
+    customerId: string,
+    callback: (txRepo: FraudEvaluationTxRepository) => Promise<T>,
+  ): Promise<T>;
   findEffectiveBlock(customerId: string, now: Date): Promise<FraudBlock | null>;
   findBlockById(id: string): Promise<FraudBlock | null>;
   listBlocks(

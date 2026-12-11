@@ -37,7 +37,7 @@ describe("FraudChecksModule & PrismaFraudChecksRepository integration", () => {
 
   if (process.env.RUN_DB_INTEGRATION === "true") {
     describe("PostgreSQL persistence, velocity blocking, and runtime limits", () => {
-      const testCustomers = ["it-cust-vel", "it-cust-manual"];
+      const testCustomers = ["it-cust-vel", "it-cust-manual", "it-cust-race"];
 
       afterAll(async () => {
         await prisma.fraudBlock.deleteMany({
@@ -139,6 +139,78 @@ describe("FraudChecksModule & PrismaFraudChecksRepository integration", () => {
         const unblockedStatus =
           await fraudPort.isAccountBlocked("it-cust-manual");
         expect(unblockedStatus.isBlocked).toBe(false);
+      });
+
+      it("serializes concurrent velocity evaluations via PostgreSQL advisory lock without duplicate blocks", async () => {
+        await seedFraudChecksConfig(prisma);
+        const concurrentNow = new Date("2026-12-11T17:00:00.000Z");
+
+        const results = await Promise.all(
+          Array.from({ length: 8 }, () =>
+            fraudPort.evaluate({
+              customerId: "it-cust-race",
+              userTier: "BASIC",
+              billAmount: "25.00",
+              dailyUsedAmount: "0.00",
+              now: concurrentNow,
+            }),
+          ),
+        );
+
+        expect(results.filter((r) => r.allowed)).toHaveLength(5);
+        expect(
+          results.filter((r) => r.reasonCode === "VELOCITY_LIMIT_EXCEEDED"),
+        ).toHaveLength(1);
+        expect(
+          results.filter((r) => r.reasonCode === "ACCOUNT_BLOCKED"),
+        ).toHaveLength(2);
+
+        const blocksInDb = await prisma.fraudBlock.findMany({
+          where: {
+            customerId: "it-cust-race",
+            blockType: "VELOCITY",
+            isActive: true,
+          },
+        });
+        expect(blocksInDb).toHaveLength(1);
+
+        const attemptsInDb = await prisma.velocityAttempt.count({
+          where: { customerId: "it-cust-race" },
+        });
+        expect(attemptsInDb).toBe(6);
+      });
+
+      it("performs partial transactional system_configs updates without stale overwrites", async () => {
+        await seedFraudChecksConfig(prisma);
+        const beforeVerified = await prisma.systemConfig.findUniqueOrThrow({
+          where: { key: "limits.verified_daily_limit" },
+        });
+
+        await fraudService.updateLimits(
+          { basicDailyLimit: "6150.00" },
+          { actorId: "it-partial-admin", actorRole: "ADMIN" },
+        );
+
+        const afterVerified = await prisma.systemConfig.findUniqueOrThrow({
+          where: { key: "limits.verified_daily_limit" },
+        });
+        expect(afterVerified.updatedAt).toEqual(beforeVerified.updatedAt);
+        expect(afterVerified.updatedBy).toEqual(beforeVerified.updatedBy);
+
+        await Promise.all([
+          fraudService.updateLimits(
+            { basicDailyLimit: "6250.00" },
+            { actorId: "admin-a", actorRole: "ADMIN" },
+          ),
+          fraudService.updateLimits(
+            { verifiedDailyLimit: "32500.00" },
+            { actorId: "admin-b", actorRole: "ADMIN" },
+          ),
+        ]);
+
+        const mergedLimits = await fraudService.getLimits();
+        expect(mergedLimits.basicDailyLimit).toBe("6250.00");
+        expect(mergedLimits.verifiedDailyLimit).toBe("32500.00");
       });
     });
   }

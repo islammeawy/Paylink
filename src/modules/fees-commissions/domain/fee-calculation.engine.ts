@@ -1,10 +1,16 @@
 import { ValidationError } from "../../../shared/errors";
 import { Money, type MoneyInput } from "../../../shared/money";
+import {
+  CommissionCalculator,
+  type CommissionDomainResult,
+} from "./commission.calculator";
 import type {
   FeeConfiguration,
   FeeStrategyType,
 } from "./fee-configuration.entity";
+import { FeeStrategyResolver } from "./fee-strategy.resolver";
 import type { Promotion } from "./promotion.entity";
+import { PromotionPolicy } from "./promotion.policy";
 
 export interface CalculateFeeDomainInput {
   billerId: string;
@@ -23,17 +29,20 @@ export interface FeeDomainResult {
   promotionId?: string;
 }
 
-export interface CommissionDomainResult {
-  feeAmount: Money;
-  commissionRate: string;
-  commissionAmount: Money;
-}
+export type { CommissionDomainResult };
 
 /**
- * Initial procedural fee calculator ("Before" snapshot prior to Strategy refactoring).
- * Uses inline conditional branching on strategyType, promotion window, and commission rate.
+ * Refactored FeeCalculationEngine ("After" Strategy Pattern).
+ * Composes PromotionPolicy, FeeStrategyResolver, and CommissionCalculator
+ * without procedural conditional branching on strategy types.
  */
 export class FeeCalculationEngine {
+  constructor(
+    private readonly strategyResolver: FeeStrategyResolver = new FeeStrategyResolver(),
+    private readonly promotionPolicy: PromotionPolicy = new PromotionPolicy(),
+    private readonly commissionCalculator: CommissionCalculator = new CommissionCalculator(),
+  ) {}
+
   calculateFee(input: CalculateFeeDomainInput): FeeDomainResult {
     const billAmount = Money.of(input.billAmount);
     if (!billAmount.isPositive()) {
@@ -43,16 +52,13 @@ export class FeeCalculationEngine {
       );
     }
 
-    const evaluatedAt = input.at ?? new Date();
-    const promo = input.promotion;
+    const promoResult = this.promotionPolicy.evaluate(
+      input.billerId,
+      input.promotion,
+      input.at ?? new Date(),
+    );
 
-    if (
-      promo &&
-      promo.isActive &&
-      promo.billerId === input.billerId &&
-      evaluatedAt.getTime() >= promo.startDate.getTime() &&
-      evaluatedAt.getTime() <= promo.endDate.getTime()
-    ) {
+    if (promoResult.applied) {
       const zeroFee = Money.zero();
       return {
         billAmount,
@@ -60,51 +66,12 @@ export class FeeCalculationEngine {
         totalAmount: billAmount.add(zeroFee),
         strategyType: input.config.strategyType,
         promotionApplied: true,
-        promotionId: promo.id,
+        promotionId: promoResult.promotionId,
       };
     }
 
-    let feeAmount: Money;
-    if (input.config.strategyType === "FIXED") {
-      if (!input.config.fixedFee) {
-        throw new ValidationError(
-          "Missing fixedFee for FIXED strategy",
-          "INVALID_FEE_CONFIG",
-        );
-      }
-      feeAmount = input.config.fixedFee.round(2);
-    } else if (input.config.strategyType === "PERCENTAGE_MIN") {
-      if (!input.config.percentageRate || !input.config.minFee) {
-        throw new ValidationError(
-          "Missing percentageRate or minFee for PERCENTAGE_MIN strategy",
-          "INVALID_FEE_CONFIG",
-        );
-      }
-      const computedPercentage = billAmount.percentage(
-        input.config.percentageRate.toDecimal(),
-        2,
-      );
-      feeAmount = Money.max(computedPercentage, input.config.minFee.round(2));
-    } else if (input.config.strategyType === "TIERED") {
-      if (
-        !input.config.tierThreshold ||
-        !input.config.feeUpToThreshold ||
-        !input.config.feeAboveThreshold
-      ) {
-        throw new ValidationError(
-          "Missing tiered fee thresholds for TIERED strategy",
-          "INVALID_FEE_CONFIG",
-        );
-      }
-      feeAmount = billAmount.lessThanOrEqual(input.config.tierThreshold)
-        ? input.config.feeUpToThreshold.round(2)
-        : input.config.feeAboveThreshold.round(2);
-    } else {
-      throw new ValidationError(
-        `Unsupported fee strategy type: ${String(input.config.strategyType)}`,
-        "UNSUPPORTED_FEE_STRATEGY",
-      );
-    }
+    const strategy = this.strategyResolver.resolve(input.config.strategyType);
+    const feeAmount = strategy.calculate(billAmount, input.config);
 
     return {
       billAmount,
@@ -117,32 +84,8 @@ export class FeeCalculationEngine {
 
   calculateCommission(
     feeInput: MoneyInput,
-    commissionRatePercent = "40",
+    commissionRatePercent?: string,
   ): CommissionDomainResult {
-    const feeAmount = Money.of(feeInput);
-    if (feeAmount.isNegative()) {
-      throw new ValidationError(
-        "Service fee cannot be negative when calculating commission",
-        "INVALID_FEE_AMOUNT",
-      );
-    }
-
-    const rate = Money.of(commissionRatePercent);
-    if (rate.isNegative()) {
-      throw new ValidationError(
-        "Commission rate cannot be negative",
-        "INVALID_COMMISSION_RATE",
-      );
-    }
-
-    const commissionAmount = feeAmount.isZero()
-      ? Money.zero()
-      : feeAmount.percentage(rate.toDecimal(), 2);
-
-    return {
-      feeAmount,
-      commissionRate: String(commissionRatePercent).trim(),
-      commissionAmount,
-    };
+    return this.commissionCalculator.calculate(feeInput, commissionRatePercent);
   }
 }

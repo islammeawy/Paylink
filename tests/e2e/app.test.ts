@@ -24,4 +24,12 @@ describe("PayLink API", () => {
       message: "API is healthy and running",
     });
   });
+
+  it("should expose OpenAPI specification at /api/docs-json", async () => {
+    const response = await request(app.getHttpServer()).get("/api/docs-json");
+
+    expect(response.status).toBe(200);
+    expect(response.body.openapi).toBeDefined();
+    expect(response.body.info?.title).toBe("PayLink API");
+  });
 });

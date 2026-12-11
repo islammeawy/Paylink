@@ -7,3 +7,128 @@ datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
 }
+
+// === Student 2: Biller Catalog, Fees & Commissions, Fraud Checks ===
+
+enum BillerCategory {
+  ELECTRICITY
+  WATER
+  MOBILE_TOPUP
+  INTERNET
+}
+
+enum FeeStrategyType {
+  FIXED
+  PERCENTAGE_MIN
+  TIERED
+}
+
+enum FraudBlockType {
+  MANUAL
+  VELOCITY
+}
+
+model Biller {
+  id        String   @id @default(uuid())
+  code      String   @unique
+  name      String
+  protocol  String
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  services   BillerService[]
+  promotions Promotion[]
+
+  @@map("billers")
+}
+
+model BillerService {
+  id          String         @id @default(uuid())
+  billerId    String         @map("biller_id")
+  serviceCode String         @map("service_code")
+  name        String
+  category    BillerCategory
+  minAmount   Decimal        @db.Decimal(18, 4) @map("min_amount")
+  maxAmount   Decimal        @db.Decimal(18, 4) @map("max_amount")
+  inputFields Json           @map("input_fields")
+  isActive    Boolean        @default(true) @map("is_active")
+  createdAt   DateTime       @default(now()) @map("created_at")
+  updatedAt   DateTime       @updatedAt @map("updated_at")
+
+  biller     Biller             @relation(fields: [billerId], references: [id], onDelete: Cascade)
+  feeConfigs FeeConfiguration[]
+
+  @@unique([billerId, serviceCode])
+  @@map("biller_services")
+}
+
+model FeeConfiguration {
+  id                String          @id @default(uuid())
+  serviceId         String          @map("service_id")
+  strategyType      FeeStrategyType @map("strategy_type")
+  fixedFee          Decimal?        @db.Decimal(18, 4) @map("fixed_fee")
+  percentageRate    Decimal?        @db.Decimal(10, 4) @map("percentage_rate")
+  minFee            Decimal?        @db.Decimal(18, 4) @map("min_fee")
+  tierThreshold     Decimal?        @db.Decimal(18, 4) @map("tier_threshold")
+  feeUpToThreshold  Decimal?        @db.Decimal(18, 4) @map("fee_up_to_threshold")
+  feeAboveThreshold Decimal?        @db.Decimal(18, 4) @map("fee_above_threshold")
+  isActive          Boolean         @default(true) @map("is_active")
+  createdAt         DateTime        @default(now()) @map("created_at")
+  updatedAt         DateTime        @updatedAt @map("updated_at")
+
+  service BillerService @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@index([serviceId, isActive])
+  @@map("fee_configurations")
+}
+
+model Promotion {
+  id        String   @id @default(uuid())
+  billerId  String   @map("biller_id")
+  startDate DateTime @map("start_date")
+  endDate   DateTime @map("end_date")
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  biller Biller @relation(fields: [billerId], references: [id], onDelete: Cascade)
+
+  @@index([billerId, isActive, startDate, endDate])
+  @@map("promotions")
+}
+
+model SystemConfig {
+  key         String   @id
+  value       String
+  description String?
+  updatedBy   String?  @map("updated_by")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("system_configs")
+}
+
+model FraudBlock {
+  id           String         @id @default(uuid())
+  customerId   String         @map("customer_id")
+  blockType    FraudBlockType @map("block_type")
+  reason       String
+  blockedBy    String?        @map("blocked_by")
+  blockedUntil DateTime?      @map("blocked_until")
+  isActive     Boolean        @default(true) @map("is_active")
+  createdAt    DateTime       @default(now()) @map("created_at")
+  updatedAt    DateTime       @updatedAt @map("updated_at")
+
+  @@index([customerId])
+  @@index([customerId, isActive])
+  @@map("fraud_blocks")
+}
+
+model VelocityAttempt {
+  id          String   @id @default(uuid())
+  customerId  String   @map("customer_id")
+  attemptedAt DateTime @default(now()) @map("attempted_at")
+
+  @@index([customerId, attemptedAt])
+  @@map("velocity_attempts")
+}

@@ -1,10 +1,12 @@
 import { ValidationError } from "../../../shared/errors";
 import { Money, MoneyInput } from "../../../shared/money";
+import { AccountTier, FraudBlock } from "./fraud-block.entity";
+import { FraudCheckChainBuilder } from "./fraud-check-chain.builder";
 import {
-  AccountTier,
-  FraudBlock,
-  FraudRejectionReason,
-} from "./fraud-block.entity";
+  FraudChainContext,
+  FraudCheckHandler,
+  FraudEvaluationDecision,
+} from "./fraud-check-handler";
 import { FraudLimitsConfig } from "./fraud-rules.config";
 
 export interface FraudEvaluationInput {
@@ -19,22 +21,20 @@ export interface FraudEvaluationInput {
   now?: Date;
 }
 
-export interface FraudEvaluationDecision {
-  allowed: boolean;
-  reasonCode?: FraudRejectionReason;
-  message?: string;
-  remainingDailyLimit?: Money;
-  blockedUntil?: Date;
-  shouldTriggerVelocityBlock: boolean;
-  shouldRecordVelocityAttempt: boolean;
-}
+export type { FraudEvaluationDecision };
 
 /**
- * INITIAL PROCEDURAL IMPLEMENTATION ("Before" Chain of Responsibility refactoring).
- * Evaluates fraud checks using a monolithic if/else cascade in locked order:
- * 1) Blocked Account -> 2) Velocity Limit -> 3) Single Bounds -> 4) Daily Limit.
+ * REFACTORED IMPLEMENTATION ("After" Chain of Responsibility refactoring).
+ * Validates inputs into a typed FraudChainContext and delegates evaluation
+ * through the assembled FraudCheckHandler chain.
  */
 export class FraudEvaluationEngine {
+  private readonly headHandler: FraudCheckHandler;
+
+  constructor(headHandler: FraudCheckHandler = FraudCheckChainBuilder.buildDefaultChain()) {
+    this.headHandler = headHandler;
+  }
+
   evaluate(input: FraudEvaluationInput): FraudEvaluationDecision {
     const customerId = input.customerId?.trim();
     if (!customerId) {
@@ -51,8 +51,8 @@ export class FraudEvaluationEngine {
       throw new ValidationError("billAmount cannot be negative", "INVALID_MONEY_AMOUNT");
     }
 
-    const dailyUsed = Money.of(input.dailyUsedAmount);
-    if (dailyUsed.isNegative()) {
+    const dailyUsedAmount = Money.of(input.dailyUsedAmount);
+    if (dailyUsedAmount.isNegative()) {
       throw new ValidationError(
         "dailyUsedAmount cannot be negative",
         "INVALID_MONEY_AMOUNT",
@@ -69,77 +69,18 @@ export class FraudEvaluationEngine {
       );
     }
 
-    const isReplay = Boolean(input.isIdempotentReplay);
-
-    // 1. Blocked User/Account check
-    if (input.activeBlock && input.activeBlock.isEffectiveAt(now)) {
-      return {
-        allowed: false,
-        reasonCode: "ACCOUNT_BLOCKED",
-        message: input.activeBlock.reason,
-        blockedUntil: input.activeBlock.blockedUntil ?? undefined,
-        shouldTriggerVelocityBlock: false,
-        shouldRecordVelocityAttempt: false,
-      };
-    }
-
-    // 2. Velocity check (skip for idempotent replays)
-    if (!isReplay && input.recentAttemptsInWindow >= input.rules.velocityMaxAttempts) {
-      const blockedUntil = new Date(
-        now.getTime() + input.rules.velocityBlockMinutes * 60_000,
-      );
-      return {
-        allowed: false,
-        reasonCode: "VELOCITY_LIMIT_EXCEEDED",
-        message: `More than ${input.rules.velocityMaxAttempts} payment attempts within ${input.rules.velocityWindowSeconds} seconds`,
-        blockedUntil,
-        shouldTriggerVelocityBlock: true,
-        shouldRecordVelocityAttempt: true,
-      };
-    }
-
-    // 3. Single-transaction min/max bounds check
-    if (billAmount.lessThan(input.rules.minPaymentAmount)) {
-      return {
-        allowed: false,
-        reasonCode: "BELOW_MINIMUM_PAYMENT_AMOUNT",
-        message: `Payment amount ${billAmount.toFixedString()} EGP is below minimum ${input.rules.minPaymentAmount.toFixedString()} EGP`,
-        shouldTriggerVelocityBlock: false,
-        shouldRecordVelocityAttempt: !isReplay,
-      };
-    } else if (billAmount.greaterThan(input.rules.maxPaymentAmount)) {
-      return {
-        allowed: false,
-        reasonCode: "EXCEEDS_MAXIMUM_PAYMENT_LIMIT",
-        message: `Payment amount ${billAmount.toFixedString()} EGP exceeds maximum ${input.rules.maxPaymentAmount.toFixedString()} EGP`,
-        shouldTriggerVelocityBlock: false,
-        shouldRecordVelocityAttempt: !isReplay,
-      };
-    }
-
-    // 4. Daily cumulative UTC limit check
-    const dailyLimit = input.rules.getDailyLimitForTier(input.userTier);
-    const projectedDailyTotal = dailyUsed.add(billAmount);
-
-    if (projectedDailyTotal.greaterThan(dailyLimit)) {
-      const remainingBeforeBill = dailyLimit.subtract(dailyUsed);
-      return {
-        allowed: false,
-        reasonCode: "DAILY_LIMIT_EXCEEDED",
-        message: `${input.userTier} daily limit of ${dailyLimit.toFixedString()} EGP exceeded`,
-        remainingDailyLimit: remainingBeforeBill.isNegative()
-          ? Money.zero()
-          : remainingBeforeBill,
-        shouldTriggerVelocityBlock: false,
-        shouldRecordVelocityAttempt: !isReplay,
-      };
-    }
-
-    return {
-      allowed: true,
-      remainingDailyLimit: dailyLimit.subtract(projectedDailyTotal),
-      shouldTriggerVelocityBlock: false,
-      shouldRecordVelocityAttempt: !isReplay,
+    const context: FraudChainContext = {
+      customerId,
+      userTier: input.userTier,
+      billAmount,
+      dailyUsedAmount,
+      activeBlock: input.activeBlock,
+      recentAttemptsInWindow: input.recentAttemptsInWindow,
+      isIdempotentReplay: Boolean(input.isIdempotentReplay),
+      rules: input.rules,
+      now,
     };
+
+    return this.headHandler.handle(context);
   }
 }

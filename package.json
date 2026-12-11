@@ -15,6 +15,7 @@
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate",
     "prisma:migrate": "prisma migrate dev",
+    "seed:catalog": "tsx src/modules/biller-catalog/infrastructure/biller-catalog.seed.ts",
     "build": "tsc"
   },
   "prisma": {

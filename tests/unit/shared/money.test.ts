@@ -73,8 +73,11 @@ describe("Money exact decimal value object", () => {
     expect(() => Money.of("   ")).toThrow(ValidationError);
     expect(() => Money.of("abc")).toThrow(ValidationError);
     expect(() => Money.of("Infinity")).toThrow(ValidationError);
+    expect(() => Money.of("-Infinity")).toThrow(ValidationError);
+    expect(() => Money.of("NaN")).toThrow(ValidationError);
     expect(() => Money.of(Number.NaN)).toThrow(ValidationError);
     expect(() => Money.of(Number.POSITIVE_INFINITY)).toThrow(ValidationError);
+    expect(() => Money.of(Number.NEGATIVE_INFINITY)).toThrow(ValidationError);
     expect(() => Money.of(new Decimal(Number.NaN))).toThrow(ValidationError);
     expect(() => Money.of({} as unknown as string)).toThrow(ValidationError);
 

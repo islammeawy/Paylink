@@ -1,4 +1,4 @@
-import { ArgumentsHost, Catch, ExceptionFilter } from "@nestjs/common";
+import { ArgumentsHost, Catch, ExceptionFilter, HttpException } from "@nestjs/common";
 import { DomainError } from "../../shared/errors/domain-error";
 
 interface HttpResponseLike {
@@ -7,17 +7,59 @@ interface HttpResponseLike {
   };
 }
 
-@Catch(DomainError)
+@Catch()
 export class DomainExceptionFilter implements ExceptionFilter {
-  catch(exception: DomainError, host: ArgumentsHost): void {
+  catch(exception: unknown, host: ArgumentsHost): void {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<HttpResponseLike>();
+    const httpContext = ctx as unknown as {
+      getRequest?: () => { url?: string };
+    };
+    const request = httpContext.getRequest?.() ?? {};
 
-    response.status(exception.statusCode).json({
-      statusCode: exception.statusCode,
-      errorCode: exception.code,
-      message: exception.message,
-      ...(exception.details ? { details: exception.details } : {}),
+    if (exception instanceof DomainError) {
+      response.status(exception.statusCode).json({
+        type: "https://paylink.local/problems/domain-error",
+        title: exception.name,
+        status: exception.statusCode,
+        detail: exception.message,
+        errorCode: exception.code,
+        path: request.url,
+        ...(exception.details ? { details: exception.details } : {}),
+      });
+      return;
+    }
+
+    if (exception instanceof HttpException) {
+      const status = exception.getStatus();
+      const exceptionResponse = exception.getResponse();
+      const detail =
+        typeof exceptionResponse === "string"
+          ? exceptionResponse
+          : typeof exceptionResponse === "object" &&
+              "message" in exceptionResponse
+            ? String(
+                Array.isArray(exceptionResponse.message)
+                  ? exceptionResponse.message.join("; ")
+                  : exceptionResponse.message,
+              )
+            : exception.message;
+      response.status(status).json({
+        type: "https://paylink.local/problems/http-error",
+        title: exception.name,
+        status,
+        detail,
+        path: request.url,
+      });
+      return;
+    }
+
+    response.status(500).json({
+      type: "https://paylink.local/problems/internal-error",
+      title: "Internal Server Error",
+      status: 500,
+      detail: "An unexpected error occurred",
+      path: request.url,
     });
   }
 }

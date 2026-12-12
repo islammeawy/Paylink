@@ -74,3 +74,31 @@ jobs:
 
       - name: Build application
         run: npm run build
+
+      - name: Build application Docker image
+        run: docker build -t paylink-api:${{ github.sha }} .
+
+      - name: Build mock-biller Docker image
+        run: docker build -t paylink-mock-billers:${{ github.sha }} ./mock-billers
+
+      - name: Start full Compose stack
+        run: docker compose up -d --build
+
+      - name: Wait for application health
+        run: |
+          for i in $(seq 1 30); do
+            if curl --fail --silent http://localhost:3000/health >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose logs app
+          exit 1
+
+      - name: Show stack status
+        if: always()
+        run: docker compose ps
+
+      - name: Stop Compose stack
+        if: always()
+        run: docker compose down -v

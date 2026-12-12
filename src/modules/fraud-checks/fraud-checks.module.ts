@@ -1,5 +1,5 @@
 import { Module } from "@nestjs/common";
-import { ConsoleAuditLogger } from "../../infrastructure/audit/console-audit-logger";
+import { PrismaAuditLogger } from "../../infrastructure/audit/prisma-audit-logger";
 import { AUDIT_LOGGER_PORT } from "../../shared/audit";
 import { AdminFraudChecksController } from "./api/admin-fraud-checks.controller";
 import {
@@ -17,12 +17,10 @@ import { PrismaFraudChecksRepository } from "./infrastructure";
       provide: FRAUD_CHECKS_REPOSITORY,
       useExisting: PrismaFraudChecksRepository,
     },
-    // TODO(audit): Swap ConsoleAuditLogger for the shared transactional Prisma AuditLogger
-    // once Students 1 and 4 add the shared `audit_logs` table.
-    ConsoleAuditLogger,
+    PrismaAuditLogger,
     {
       provide: AUDIT_LOGGER_PORT,
-      useExisting: ConsoleAuditLogger,
+      useExisting: PrismaAuditLogger,
     },
     FraudChecksServiceImpl,
     {

@@ -316,6 +316,7 @@ export class PaymentServiceImpl implements PaymentService {
       outcome.billerReference,
     );
     const unknown = await this.requirePayment(created.id);
+    await this.payments.scheduleUnknownRetries(created.id);
     await this.storeCompletedIdempotency(
       command.customerId,
       idempotencyKey,
@@ -345,6 +346,21 @@ export class PaymentServiceImpl implements PaymentService {
     }
 
     if (outcome === "CONFIRMED") {
+      const account = await this.wallet.findAccount(record.customerId);
+      await this.wallet.capture(
+        {
+          walletId: account.walletId!,
+          totalAmount: record.totalAmount,
+          billAmount: record.billAmount,
+          feeAmount: record.feeAmount,
+          paymentId,
+        },
+        {
+          actorId: "SYSTEM",
+          actorRole: "SUPPORT",
+          reason: "Unknown payment later confirmed",
+        },
+      );
       await this.payments.transitionPayment(
         paymentId,
         PaymentState.COMPLETED,
@@ -385,6 +401,80 @@ export class PaymentServiceImpl implements PaymentService {
     }
 
     return this.toDto(await this.requirePayment(paymentId));
+  }
+
+  async handleBillerCallback(
+    billerCode: string,
+    callbackKey: string,
+    payload: unknown,
+  ): Promise<{ duplicate: boolean; payment?: PaymentDto }> {
+    if (!callbackKey.trim()) {
+      throw new ValidationError("Callback key is required", "BILLER_CALLBACK_KEY_REQUIRED");
+    }
+    const payloadHash = this.hashPayload(payload);
+    const value = (payload ?? {}) as Record<string, unknown>;
+    const paymentReference =
+      typeof value.paymentReference === "string"
+        ? value.paymentReference
+        : typeof value.paymentId === "string"
+          ? value.paymentId
+          : undefined;
+
+    const claimed = await this.payments.claimBillerCallback(
+      billerCode,
+      callbackKey,
+      payloadHash,
+      paymentReference,
+    );
+    if (!claimed) {
+      return { duplicate: true };
+    }
+
+    const callback = await this.biller.handleCallback(callbackKey, {
+      ...(typeof payload === "object" && payload ? payload as Record<string, unknown> : {}),
+      billerCode,
+    });
+    if (callback.duplicate || callback.paymentOutcome.status === "UNKNOWN") {
+      return callback.duplicate ? { duplicate: true } : { duplicate: false };
+    }
+
+    if (!paymentReference) {
+      throw new ValidationError(
+        "Callback must identify a PayLink payment",
+        "BILLER_CALLBACK_PAYMENT_REQUIRED",
+      );
+    }
+    const payment = await this.resolveUnknown(
+      paymentReference,
+      callback.paymentOutcome.status === "CONFIRMED" ? "CONFIRMED" : "REFUSED",
+      callback.paymentOutcome.billerReference,
+      callback.paymentOutcome.status === "REFUSED"
+        ? callback.paymentOutcome.reasonCode
+        : undefined,
+    );
+    return { duplicate: false, payment };
+  }
+
+  async findByBillerReference(
+    billerCode: string,
+    billerReference: string,
+  ): Promise<PaymentDto | null> {
+    const payment = await this.payments.findByBillerReference(
+      billerCode,
+      billerReference,
+    );
+    return payment ? this.toDto(payment) : null;
+  }
+
+  async getUnknownRetryDelays(): Promise<number[]> {
+    return this.payments.getUnknownRetryDelays();
+  }
+
+  async setUnknownRetryDelays(
+    delays: number[],
+    actorId: string,
+  ): Promise<number[]> {
+    return this.payments.setUnknownRetryDelays(delays, actorId);
   }
 
   private async storeRejectedIdempotency(

@@ -31,6 +31,7 @@ describe("wallet and financial database foundation", () => {
       "model AuditLog",
       "model NotificationLog",
       "model RetryAttempt",
+      "model BillerCallbackEvent",
     ]) {
       expect(schema).toContain(model);
     }

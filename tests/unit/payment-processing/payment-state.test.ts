@@ -4,6 +4,7 @@ import {
   PaymentState,
   PaymentStateMachine,
 } from "../../../src/modules/payment-processing/domain";
+import { IdempotencyRecord } from "../../../src/modules/payment-processing/domain";
 
 describe("Payment state machine", () => {
   it("defines exactly the eight canonical states", () => {
@@ -62,5 +63,24 @@ describe("Payment state machine", () => {
     expect(() =>
       payment.transition(PaymentState.REFUNDED, "Unsafe timeout refund", "SYSTEM"),
     ).toThrow(ValidationError);
+  });
+
+  it("replays identical idempotency responses and rejects conflicting payloads", () => {
+    const record = new IdempotencyRecord({
+      customerId: "customer-1",
+      idempotencyKey: "idem-1",
+      requestHash: "hash-a",
+      status: "COMPLETED",
+      responsePayload: { paymentId: "payment-1", state: "COMPLETED" },
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+
+    expect(record.replayOrConflict("hash-a")).toEqual({
+      paymentId: "payment-1",
+      state: "COMPLETED",
+    });
+    expect(() => record.replayOrConflict("hash-b")).toThrow(
+      "Idempotency key was already used with a different request",
+    );
   });
 });

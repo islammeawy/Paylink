@@ -11,8 +11,10 @@ import {
   PaymentServiceImpl,
 } from "./application";
 import { PrismaPaymentRepository } from "./infrastructure";
+import { PaymentController } from "./api/payment.controller";
 
 @Module({
+  controllers: [PaymentController],
   imports: [
     DatabaseModule,
     AccountsWalletModule,

@@ -39,4 +39,15 @@ export interface PaymentService {
     billerReference?: string,
     reason?: string,
   ): Promise<PaymentDto>;
+  handleBillerCallback(
+    billerCode: string,
+    callbackKey: string,
+    payload: unknown,
+  ): Promise<{ duplicate: boolean; payment?: PaymentDto }>;
+  findByBillerReference(
+    billerCode: string,
+    billerReference: string,
+  ): Promise<PaymentDto | null>;
+  getUnknownRetryDelays(): Promise<number[]>;
+  setUnknownRetryDelays(delays: number[], actorId: string): Promise<number[]>;
 }

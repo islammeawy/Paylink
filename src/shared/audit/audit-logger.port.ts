@@ -10,6 +10,7 @@ export interface AuditLogRecordInput {
   newValue?: unknown;
   reason?: string;
   timestamp?: Date;
+  payloadHash?: string;
 }
 
 /**

@@ -346,6 +346,25 @@ CREATE TABLE "retry_attempts" (
 CREATE INDEX "retry_attempts_status_scheduled_at_idx"
     ON "retry_attempts"("status", "scheduled_at");
 
+CREATE TABLE "biller_callback_events" (
+    "id" TEXT NOT NULL,
+    "biller_code" TEXT NOT NULL,
+    "callback_key" TEXT NOT NULL,
+    "payload_hash" TEXT NOT NULL,
+    "payment_id" TEXT,
+    "outcome" TEXT NOT NULL,
+    "processed_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "biller_callback_events_pkey" PRIMARY KEY ("id"),
+    CONSTRAINT "biller_callback_events_key_key" UNIQUE ("callback_key"),
+    CONSTRAINT "biller_callback_events_payload_hash_check" CHECK (length("payload_hash") > 0)
+);
+
+CREATE INDEX "biller_callback_events_biller_code_processed_at_idx"
+    ON "biller_callback_events"("biller_code", "processed_at");
+CREATE INDEX "biller_callback_events_payment_id_idx"
+    ON "biller_callback_events"("payment_id");
+
 -- Reconciliation
 CREATE TYPE "SettlementFileStatus" AS ENUM ('UPLOADED', 'PROCESSING', 'COMPLETED', 'FAILED');
 CREATE TYPE "SettlementMatchStatus" AS ENUM (

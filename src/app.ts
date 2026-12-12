@@ -18,7 +18,7 @@ export async function createApp() {
 
   const swaggerConfig = new DocumentBuilder()
     .setTitle("PayLink API")
-    .setDescription("Bill-payment and digital wallet backend API")op
+    .setDescription("Bill-payment and digital wallet backend API")
     .setVersion("1.0.0")
     .addBearerAuth()
     .build();

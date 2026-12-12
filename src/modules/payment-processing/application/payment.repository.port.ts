@@ -1,0 +1,80 @@
+import type { PaymentState } from "../domain";
+
+export const PAYMENT_REPOSITORY = Symbol("PAYMENT_REPOSITORY");
+
+export interface LockBillInquiryDto {
+  id: string;
+  customerId: string;
+  serviceId: string;
+  billReference: string;
+  billAmount: string;
+  feeAmount: string;
+  totalAmount: string;
+  expiresAt: Date;
+}
+
+export interface IdempotencyAcquireResult {
+  kind: "NEW" | "REPLAY" | "CONFLICT" | "PROCESSING";
+  requestHash: string;
+  paymentId?: string;
+  responsePayload?: unknown;
+}
+
+export interface CreatePaymentRecord {
+  customerId: string;
+  agentId?: string;
+  inquiryId: string;
+  idempotencyKey: string;
+  billerCode: string;
+  serviceId: string;
+  billAmount: string;
+  feeAmount: string;
+  totalAmount: string;
+  state: PaymentState;
+}
+
+export interface PaymentRepositoryPort {
+  acquireIdempotency(
+    customerId: string,
+    idempotencyKey: string,
+    requestHash: string,
+  ): Promise<IdempotencyAcquireResult>;
+  storeIdempotencyResponse(
+    customerId: string,
+    idempotencyKey: string,
+    paymentId: string,
+    status: "PROCESSING" | "COMPLETED" | "FAILED",
+    responsePayload: unknown,
+  ): Promise<void>;
+  lockBillInquiry(inquiryId: string, customerId: string): Promise<LockBillInquiryDto>;
+  createPayment(record: CreatePaymentRecord): Promise<{ id: string }>;
+  transitionPayment(
+    paymentId: string,
+    nextState: PaymentState,
+    cause: string,
+    actorId: string,
+    billerReference?: string,
+    failureReason?: string,
+  ): Promise<void>;
+  findPayment(paymentId: string): Promise<PaymentRecordDto | null>;
+  findPaymentByIdempotency(
+    customerId: string,
+    idempotencyKey: string,
+  ): Promise<PaymentRecordDto | null>;
+}
+
+export interface PaymentRecordDto {
+  id: string;
+  customerId: string;
+  agentId?: string;
+  inquiryId?: string;
+  idempotencyKey: string;
+  billerCode: string;
+  serviceId: string;
+  billAmount: string;
+  feeAmount: string;
+  totalAmount: string;
+  state: PaymentState;
+  billerReference?: string;
+  failureReason?: string;
+}

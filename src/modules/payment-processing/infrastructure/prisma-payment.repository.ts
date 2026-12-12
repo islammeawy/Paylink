@@ -1,0 +1,306 @@
+import { randomUUID } from "node:crypto";
+import { Injectable } from "@nestjs/common";
+import { Prisma } from "@prisma/client";
+import { PrismaService } from "../../../infrastructure/database/prisma.service";
+import { ConflictError, NotFoundError, ValidationError } from "../../../shared/errors";
+import { PaymentState } from "../domain";
+import type {
+  CreatePaymentRecord,
+  IdempotencyAcquireResult,
+  LockBillInquiryDto,
+  PaymentRecordDto,
+  PaymentRepositoryPort,
+} from "../application/payment.repository.port";
+
+@Injectable()
+export class PrismaPaymentRepository implements PaymentRepositoryPort {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async acquireIdempotency(
+    customerId: string,
+    idempotencyKey: string,
+    requestHash: string,
+  ): Promise<IdempotencyAcquireResult> {
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+
+    try {
+      await this.prisma.idempotencyKey.create({
+        data: {
+          customerId,
+          idempotencyKey,
+          requestHash,
+          status: "PROCESSING",
+          expiresAt,
+        },
+      });
+      return { kind: "NEW", requestHash };
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === "P2002"
+      ) {
+        const existing = await this.prisma.idempotencyKey.findUnique({
+          where: {
+            customerId_idempotencyKey: {
+              customerId,
+              idempotencyKey,
+            },
+          },
+        });
+        if (!existing) {
+          throw error;
+        }
+        if (existing.requestHash !== requestHash) {
+          return { kind: "CONFLICT", requestHash: existing.requestHash };
+        }
+        if (existing.expiresAt.getTime() <= Date.now()) {
+          throw new ValidationError(
+            "Idempotency key has expired",
+            "IDEMPOTENCY_KEY_EXPIRED",
+            { idempotencyKey },
+          );
+        }
+        if (existing.status === "PROCESSING") {
+          return {
+            kind: "PROCESSING",
+            requestHash,
+            paymentId: existing.paymentId ?? undefined,
+          };
+        }
+        return {
+          kind: "REPLAY",
+          requestHash,
+          paymentId: existing.paymentId ?? undefined,
+          responsePayload: existing.responsePayload ?? undefined,
+        };
+      }
+      throw error;
+    }
+  }
+
+  async storeIdempotencyResponse(
+    customerId: string,
+    idempotencyKey: string,
+    paymentId: string,
+    status: "PROCESSING" | "COMPLETED" | "FAILED",
+    responsePayload: unknown,
+  ): Promise<void> {
+    await this.prisma.idempotencyKey.update({
+      where: {
+        customerId_idempotencyKey: {
+          customerId,
+          idempotencyKey,
+        },
+      },
+      data: {
+        status,
+        paymentId,
+        responsePayload: this.toJson(responsePayload),
+      },
+    });
+  }
+
+  async lockBillInquiry(
+    inquiryId: string,
+    customerId: string,
+  ): Promise<LockBillInquiryDto> {
+    return this.prisma.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<
+        Array<{
+          id: string;
+          customer_id: string;
+          service_id: string;
+          bill_reference: string;
+          bill_amount: Prisma.Decimal;
+          fee_amount: Prisma.Decimal;
+          total_amount: Prisma.Decimal;
+          expires_at: Date;
+        }>
+      >(Prisma.sql`
+        SELECT "id", "customer_id", "service_id", "bill_reference",
+               "bill_amount", "fee_amount", "total_amount", "expires_at"
+        FROM "bill_inquiries"
+        WHERE "id" = ${inquiryId}
+        FOR UPDATE
+      `);
+
+      const inquiry = rows[0];
+      if (!inquiry) {
+        throw new NotFoundError(
+          "Bill inquiry not found",
+          "BILL_INQUIRY_NOT_FOUND",
+          { inquiryId },
+        );
+      }
+      if (inquiry.customer_id !== customerId) {
+        throw new ConflictError(
+          "Bill inquiry belongs to a different customer",
+          "BILL_INQUIRY_CUSTOMER_MISMATCH",
+          { inquiryId, customerId },
+        );
+      }
+
+      return {
+        id: inquiry.id,
+        customerId: inquiry.customer_id,
+        serviceId: inquiry.service_id,
+        billReference: inquiry.bill_reference,
+        billAmount: inquiry.bill_amount.toString(),
+        feeAmount: inquiry.fee_amount.toString(),
+        totalAmount: inquiry.total_amount.toString(),
+        expiresAt: inquiry.expires_at,
+      };
+    });
+  }
+
+  async createPayment(record: CreatePaymentRecord): Promise<{ id: string }> {
+    const id = randomUUID();
+    await this.prisma.payment.create({
+      data: {
+        id,
+        inquiryId: record.inquiryId,
+        customerId: record.customerId,
+        agentId: record.agentId,
+        idempotencyKey: record.idempotencyKey,
+        billerCode: record.billerCode,
+        serviceId: record.serviceId,
+        billAmount: new Prisma.Decimal(record.billAmount),
+        feeAmount: new Prisma.Decimal(record.feeAmount),
+        totalAmount: new Prisma.Decimal(record.totalAmount),
+        state: record.state,
+      },
+    });
+
+    await this.prisma.paymentStateHistory.create({
+      data: {
+        id: randomUUID(),
+        paymentId: id,
+        fromState: PaymentState.INITIATED,
+        toState: record.state,
+        cause:
+          record.state === PaymentState.REJECTED
+            ? "Pre-payment fraud or limit check rejected the payment"
+            : "Payment initiated",
+        actorId: record.customerId,
+      },
+    });
+
+    return { id };
+  }
+
+  async transitionPayment(
+    paymentId: string,
+    nextState: PaymentState,
+    cause: string,
+    actorId: string,
+    billerReference?: string,
+    failureReason?: string,
+  ): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const payment = await tx.payment.findUnique({ where: { id: paymentId } });
+      if (!payment) {
+        throw new NotFoundError("Payment not found", "PAYMENT_NOT_FOUND", { paymentId });
+      }
+
+      await tx.payment.update({
+        where: { id: paymentId },
+        data: {
+          state: nextState,
+          billerReference: billerReference ?? payment.billerReference,
+          failureReason: failureReason ?? payment.failureReason,
+        },
+      });
+      await tx.paymentStateHistory.create({
+        data: {
+          id: randomUUID(),
+          paymentId,
+          fromState: payment.state,
+          toState: nextState,
+          cause,
+          actorId,
+        },
+      });
+      await tx.outboxEvent.create({
+        data: {
+          id: randomUUID(),
+          aggregateType: "Payment",
+          aggregateId: paymentId,
+          eventType: `Payment${this.toPascalCase(nextState)}`,
+          payload: this.toJson({
+            paymentId,
+            fromState: payment.state,
+            toState: nextState,
+            billerReference: billerReference ?? payment.billerReference,
+            failureReason: failureReason ?? payment.failureReason,
+          }),
+        },
+      });
+    });
+  }
+
+  async findPayment(paymentId: string): Promise<PaymentRecordDto | null> {
+    const payment = await this.prisma.payment.findUnique({
+      where: { id: paymentId },
+    });
+    return payment ? this.toPaymentDto(payment) : null;
+  }
+
+  async findPaymentByIdempotency(
+    customerId: string,
+    idempotencyKey: string,
+  ): Promise<PaymentRecordDto | null> {
+    const payment = await this.prisma.payment.findUnique({
+      where: {
+        customerId_idempotencyKey: {
+          customerId,
+          idempotencyKey,
+        },
+      },
+    });
+    return payment ? this.toPaymentDto(payment) : null;
+  }
+
+  private toPaymentDto(payment: {
+    id: string;
+    customerId: string;
+    agentId: string | null;
+    inquiryId: string | null;
+    idempotencyKey: string;
+    billerCode: string;
+    serviceId: string;
+    billAmount: Prisma.Decimal;
+    feeAmount: Prisma.Decimal;
+    totalAmount: Prisma.Decimal;
+    state: string;
+    billerReference: string | null;
+    failureReason: string | null;
+  }): PaymentRecordDto {
+    return {
+      id: payment.id,
+      customerId: payment.customerId,
+      agentId: payment.agentId ?? undefined,
+      inquiryId: payment.inquiryId ?? undefined,
+      idempotencyKey: payment.idempotencyKey,
+      billerCode: payment.billerCode,
+      serviceId: payment.serviceId,
+      billAmount: payment.billAmount.toString(),
+      feeAmount: payment.feeAmount.toString(),
+      totalAmount: payment.totalAmount.toString(),
+      state: payment.state as unknown as PaymentState,
+      billerReference: payment.billerReference ?? undefined,
+      failureReason: payment.failureReason ?? undefined,
+    };
+  }
+
+  private toJson(value: unknown): Prisma.InputJsonValue {
+    return JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
+  }
+
+  private toPascalCase(value: string): string {
+    return value
+      .toLowerCase()
+      .split("_")
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join("");
+  }
+}

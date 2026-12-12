@@ -11,10 +11,10 @@ datasource db {
 // === Student 2: Biller Catalog, Fees & Commissions, Fraud Checks ===
 
 enum BillerCategory {
-  ELECTRICITY
+  
   WATER
   MOBILE_TOPUP
-  INTERNET
+  INTERNETELECTRICITY
 }
 
 enum FeeStrategyType {
@@ -49,8 +49,8 @@ model BillerService {
   serviceCode String         @map("service_code")
   name        String
   category    BillerCategory
-  minAmount   Decimal        @db.Decimal(18, 4) @map("min_amount")
-  maxAmount   Decimal        @db.Decimal(18, 4) @map("max_amount")
+  minAmount   Decimal        @map("min_amount") @db.Decimal(18, 4)
+  maxAmount   Decimal        @map("max_amount") @db.Decimal(18, 4)
   inputFields Json           @map("input_fields")
   isActive    Boolean        @default(true) @map("is_active")
   createdAt   DateTime       @default(now()) @map("created_at")
@@ -67,12 +67,12 @@ model FeeConfiguration {
   id                String          @id @default(uuid())
   serviceId         String          @map("service_id")
   strategyType      FeeStrategyType @map("strategy_type")
-  fixedFee          Decimal?        @db.Decimal(18, 4) @map("fixed_fee")
-  percentageRate    Decimal?        @db.Decimal(10, 4) @map("percentage_rate")
-  minFee            Decimal?        @db.Decimal(18, 4) @map("min_fee")
-  tierThreshold     Decimal?        @db.Decimal(18, 4) @map("tier_threshold")
-  feeUpToThreshold  Decimal?        @db.Decimal(18, 4) @map("fee_up_to_threshold")
-  feeAboveThreshold Decimal?        @db.Decimal(18, 4) @map("fee_above_threshold")
+  fixedFee          Decimal?        @map("fixed_fee") @db.Decimal(18, 4)
+  percentageRate    Decimal?        @map("percentage_rate") @db.Decimal(10, 4)
+  minFee            Decimal?        @map("min_fee") @db.Decimal(18, 4)
+  tierThreshold     Decimal?        @map("tier_threshold") @db.Decimal(18, 4)
+  feeUpToThreshold  Decimal?        @map("fee_up_to_threshold") @db.Decimal(18, 4)
+  feeAboveThreshold Decimal?        @map("fee_above_threshold") @db.Decimal(18, 4)
   isActive          Boolean         @default(true) @map("is_active")
   createdAt         DateTime        @default(now()) @map("created_at")
   updatedAt         DateTime        @updatedAt @map("updated_at")
@@ -131,4 +131,407 @@ model VelocityAttempt {
 
   @@index([customerId, attemptedAt])
   @@map("velocity_attempts")
+}
+
+// === Accounts & Wallet: account ownership and append-only financial records ===
+
+enum AccountVerificationLevel {
+  BASIC
+  VERIFIED
+}
+
+enum AccountStatus {
+  ACTIVE
+  BLOCKED
+  CLOSED
+}
+
+enum AccountRole {
+  CUSTOMER
+  AGENT
+  SUPPORT
+  ADMIN
+}
+
+enum LedgerDirection {
+  DEBIT
+  CREDIT
+}
+
+enum LedgerAccountType {
+  CUSTOMER_AVAILABLE
+  CUSTOMER_HELD
+  BILLER_PAYABLE
+  FEE_INCOME
+  AGENT_WALLET
+  SUSPENSE
+}
+
+enum LedgerEntryType {
+  TOP_UP
+  HOLD_PLACED
+  HOLD_CAPTURED
+  HOLD_RELEASED
+  BILL_PAYMENT
+  AGENT_COMMISSION
+  REFUND
+  ADJUSTMENT
+}
+
+model User {
+  id          String                   @id @default(uuid())
+  phoneNumber String                   @unique @map("phone_number")
+  fullName    String                   @map("full_name")
+  nationalId  String?                  @map("national_id")
+  tier        AccountVerificationLevel @default(BASIC)
+  status      AccountStatus            @default(ACTIVE)
+  role        AccountRole              @default(CUSTOMER)
+  createdAt   DateTime                 @default(now()) @map("created_at")
+  updatedAt   DateTime                 @updatedAt @map("updated_at")
+
+  wallet         Wallet?
+  billInquiries  BillInquiry[]
+  payments       Payment[]
+  idempotency    IdempotencyKey[]
+  refundRequests RefundRequest[]  @relation("RefundRequestor")
+  refundReviews  RefundRequest[]  @relation("RefundReviewer")
+
+  @@index([status, role])
+  @@map("users")
+}
+
+model Wallet {
+  id        String   @id @default(uuid())
+  userId    String   @unique @map("user_id")
+  currency  String   @default("EGP")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user    User          @relation(fields: [userId], references: [id], onDelete: Restrict)
+  entries LedgerEntry[]
+
+  @@map("wallets")
+}
+
+model LedgerTransaction {
+  id              String          @id @default(uuid())
+  paymentId       String?         @map("payment_id")
+  transactionType LedgerEntryType @map("transaction_type")
+  reference       String
+  createdBy       String          @map("created_by")
+  reason          String
+  createdAt       DateTime        @default(now()) @map("created_at")
+
+  entries LedgerEntry[]
+
+  @@index([paymentId, createdAt])
+  @@index([reference])
+  @@map("ledger_transactions")
+}
+
+model LedgerEntry {
+  id            String            @id @default(uuid())
+  transactionId String            @map("transaction_id")
+  walletId      String?           @map("wallet_id")
+  accountType   LedgerAccountType @map("account_type")
+  direction     LedgerDirection
+  amount        Decimal           @db.Decimal(18, 4)
+  entryType     LedgerEntryType   @map("entry_type")
+  createdAt     DateTime          @default(now()) @map("created_at")
+
+  transaction LedgerTransaction @relation(fields: [transactionId], references: [id], onDelete: Restrict)
+  wallet      Wallet?           @relation(fields: [walletId], references: [id], onDelete: Restrict)
+
+  @@index([walletId, createdAt])
+  @@index([transactionId, direction])
+  @@index([accountType, entryType])
+  @@map("ledger_entries")
+}
+
+// === Payment Processing: inquiry, idempotency, payment state and refunds ===
+
+enum PaymentState {
+  INITIATED
+  FUNDS_HELD
+  REJECTED
+  SENT_TO_BILLER
+  COMPLETED
+  FAILED
+  UNKNOWN
+  REFUNDED
+}
+
+enum IdempotencyStatus {
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum RefundStatus {
+  REQUESTED
+  APPROVED
+  REJECTED
+  COMPLETED
+}
+
+model BillInquiry {
+  id            String   @id @default(uuid())
+  customerId    String   @map("customer_id")
+  serviceId     String   @map("service_id")
+  billReference String   @map("bill_reference")
+  billAmount    Decimal  @map("bill_amount") @db.Decimal(18, 4)
+  feeAmount     Decimal  @map("fee_amount") @db.Decimal(18, 4)
+  totalAmount   Decimal  @map("total_amount") @db.Decimal(18, 4)
+  expiresAt     DateTime @map("expires_at")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  customer User      @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  payments Payment[]
+
+  @@index([customerId, createdAt])
+  @@index([expiresAt])
+  @@map("bill_inquiries")
+}
+
+model Payment {
+  id              String       @id @default(uuid())
+  inquiryId       String?      @map("inquiry_id")
+  customerId      String       @map("customer_id")
+  agentId         String?      @map("agent_id")
+  idempotencyKey  String       @map("idempotency_key")
+  serviceId       String       @map("service_id")
+  billerCode      String       @map("biller_code")
+  billAmount      Decimal      @map("bill_amount") @db.Decimal(18, 4)
+  feeAmount       Decimal      @map("fee_amount") @db.Decimal(18, 4)
+  totalAmount     Decimal      @map("total_amount") @db.Decimal(18, 4)
+  state           PaymentState @default(INITIATED)
+  billerReference String?      @map("biller_reference")
+  failureReason   String?      @map("failure_reason")
+  createdAt       DateTime     @default(now()) @map("created_at")
+  updatedAt       DateTime     @updatedAt @map("updated_at")
+
+  customer         User                  @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  inquiry          BillInquiry?          @relation(fields: [inquiryId], references: [id], onDelete: Restrict)
+  stateHistory     PaymentStateHistory[]
+  refundRequest    RefundRequest?
+  notificationLogs NotificationLog[]
+  retryAttempts    RetryAttempt[]
+
+  @@unique([customerId, idempotencyKey])
+  @@unique([billerCode, billerReference])
+  @@index([customerId, createdAt])
+  @@index([state, updatedAt])
+  @@index([billerReference])
+  @@map("payments")
+}
+
+model PaymentStateHistory {
+  id        String       @id @default(uuid())
+  paymentId String       @map("payment_id")
+  fromState PaymentState @map("from_state")
+  toState   PaymentState @map("to_state")
+  cause     String
+  actorId   String?      @map("actor_id")
+  createdAt DateTime     @default(now()) @map("created_at")
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@index([paymentId, createdAt])
+  @@map("payment_state_history")
+}
+
+model IdempotencyKey {
+  customerId      String            @map("customer_id")
+  idempotencyKey  String            @map("idempotency_key")
+  requestHash     String            @map("request_hash")
+  status          IdempotencyStatus @default(PROCESSING)
+  responsePayload Json?
+  paymentId       String?           @map("payment_id")
+  expiresAt       DateTime          @map("expires_at")
+  createdAt       DateTime          @default(now()) @map("created_at")
+  updatedAt       DateTime          @updatedAt @map("updated_at")
+
+  customer User @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@id([customerId, idempotencyKey])
+  @@index([expiresAt])
+  @@map("idempotency_keys")
+}
+
+model RefundRequest {
+  id           String       @id @default(uuid())
+  paymentId    String       @unique @map("payment_id")
+  requestedBy  String       @map("requested_by")
+  reviewedBy   String?      @map("reviewed_by")
+  refundAmount Decimal      @map("refund_amount") @db.Decimal(18, 4)
+  status       RefundStatus @default(REQUESTED)
+  reason       String
+  createdAt    DateTime     @default(now()) @map("created_at")
+  updatedAt    DateTime     @updatedAt @map("updated_at")
+
+  payment   Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  requestor User    @relation("RefundRequestor", fields: [requestedBy], references: [id], onDelete: Restrict)
+  reviewer  User?   @relation("RefundReviewer", fields: [reviewedBy], references: [id], onDelete: Restrict)
+
+  @@index([status, createdAt])
+  @@map("refund_requests")
+}
+
+// === Shared audit and event infrastructure ===
+
+model AuditLog {
+  id           String   @id @default(uuid())
+  actorId      String   @map("actor_id")
+  actorRole    String   @map("actor_role")
+  action       String
+  targetEntity String   @map("target_entity")
+  referenceId  String   @map("reference_id")
+  oldValue     Json?    @map("old_value")
+  newValue     Json?    @map("new_value")
+  reason       String
+  payloadHash  String   @map("payload_hash")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([targetEntity, referenceId])
+  @@index([actorId, createdAt])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+enum OutboxStatus {
+  PENDING
+  PUBLISHED
+  FAILED
+}
+
+model OutboxEvent {
+  id            String       @id @default(uuid())
+  aggregateType String       @map("aggregate_type")
+  aggregateId   String       @map("aggregate_id")
+  eventType     String       @map("event_type")
+  payload       Json
+  status        OutboxStatus @default(PENDING)
+  attempts      Int          @default(0)
+  availableAt   DateTime     @default(now()) @map("available_at")
+  publishedAt   DateTime?    @map("published_at")
+  createdAt     DateTime     @default(now()) @map("created_at")
+
+  @@index([status, availableAt])
+  @@index([aggregateType, aggregateId])
+  @@map("outbox_events")
+}
+
+enum NotificationChannel {
+  SMS
+  PUSH
+  EMAIL
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+  UNDELIVERED
+}
+
+model NotificationLog {
+  id        String              @id @default(uuid())
+  paymentId String?             @map("payment_id")
+  channel   NotificationChannel
+  recipient String
+  template  String
+  payload   Json
+  status    NotificationStatus  @default(PENDING)
+  attempts  Int                 @default(0)
+  lastError String?             @map("last_error")
+  createdAt DateTime            @default(now()) @map("created_at")
+  updatedAt DateTime            @updatedAt @map("updated_at")
+
+  payment Payment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([paymentId, channel])
+  @@map("notification_logs")
+}
+
+enum RetryStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  EXHAUSTED
+}
+
+model RetryAttempt {
+  id          String      @id @default(uuid())
+  paymentId   String      @map("payment_id")
+  attemptNo   Int         @map("attempt_no")
+  scheduledAt DateTime    @map("scheduled_at")
+  performedAt DateTime?   @map("performed_at")
+  status      RetryStatus @default(PENDING)
+  error       String?
+  createdAt   DateTime    @default(now()) @map("created_at")
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@unique([paymentId, attemptNo])
+  @@index([status, scheduledAt])
+  @@map("retry_attempts")
+}
+
+// === Reconciliation: settlement imports and match reports ===
+
+enum SettlementFileStatus {
+  UPLOADED
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum SettlementMatchStatus {
+  MATCHED
+  PAYLINK_ONLY
+  BILLER_ONLY
+  AMOUNT_MISMATCH
+  STATUS_MISMATCH
+}
+
+model SettlementFile {
+  id             String               @id @default(uuid())
+  billerCode     String               @map("biller_code")
+  settlementDate DateTime             @map("settlement_date") @db.Date
+  fileName       String               @map("file_name")
+  fileHash       String               @map("file_hash")
+  status         SettlementFileStatus @default(UPLOADED)
+  totalRecords   Int                  @default(0) @map("total_records")
+  uploadedBy     String               @map("uploaded_by")
+  createdAt      DateTime             @default(now()) @map("created_at")
+  completedAt    DateTime?            @map("completed_at")
+
+  records SettlementRecord[]
+
+  @@unique([billerCode, settlementDate, fileHash])
+  @@index([billerCode, settlementDate])
+  @@index([status, createdAt])
+  @@map("settlement_files")
+}
+
+model SettlementRecord {
+  id                String                @id @default(uuid())
+  settlementFileId  String                @map("settlement_file_id")
+  billerReference   String                @map("biller_reference")
+  externalPaymentId String?               @map("external_payment_id")
+  amount            Decimal               @db.Decimal(18, 4)
+  billerStatus      String                @map("biller_status")
+  paylinkPaymentId  String?               @map("paylink_payment_id")
+  matchStatus       SettlementMatchStatus @map("match_status")
+  resolutionNotes   String?               @map("resolution_notes")
+  reconciledAt      DateTime?             @map("reconciled_at")
+  createdAt         DateTime              @default(now()) @map("created_at")
+
+  settlementFile SettlementFile @relation(fields: [settlementFileId], references: [id], onDelete: Cascade)
+
+  @@unique([settlementFileId, billerReference])
+  @@index([paylinkPaymentId])
+  @@index([matchStatus, reconciledAt])
+  @@map("settlement_records")
 }

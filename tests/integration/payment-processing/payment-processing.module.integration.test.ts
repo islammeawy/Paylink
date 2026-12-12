@@ -37,3 +37,4 @@ describe("PaymentProcessingModule DI wiring integration", () => {
     expect(paymentModule.get(BILLER_ADAPTER_PORT)).toBeDefined();
   });
 });
+

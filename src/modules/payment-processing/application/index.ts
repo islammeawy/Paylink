@@ -12,4 +12,8 @@ export {
   type PaymentRecordDto,
   type PaymentRepositoryPort,
 } from "./payment.repository.port";
+export {
+  PAYMENT_EVENT_PUBLISHER_PORT,
+  type PaymentEventPublisherPort,
+} from "./payment-event-publisher.port";
 export { PaymentServiceImpl } from "./payment.service";

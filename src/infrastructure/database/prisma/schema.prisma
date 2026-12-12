@@ -11,10 +11,10 @@ datasource db {
 // === Student 2: Biller Catalog, Fees & Commissions, Fraud Checks ===
 
 enum BillerCategory {
-  
+  ELECTRICITY
   WATER
   MOBILE_TOPUP
-  INTERNETELECTRICITY
+  INTERNET
 }
 
 enum FeeStrategyType {

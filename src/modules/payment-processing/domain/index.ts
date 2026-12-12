@@ -1,7 +1,20 @@
 export {
+  InvalidPaymentStateTransitionError,
   PaymentState,
   PaymentStateMachine,
 } from "./payment-state";
+export {
+  CompletedState,
+  FailedState,
+  FundsHeldState,
+  InitiatedState,
+  PaymentStateRegistry,
+  RefundedState,
+  RejectedState,
+  SentToBillerState,
+  UnknownState,
+  type PaymentStateHandler,
+} from "./payment-state.pattern";
 export {
   Payment,
   type PaymentProps,

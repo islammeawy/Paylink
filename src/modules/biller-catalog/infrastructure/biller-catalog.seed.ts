@@ -16,6 +16,13 @@ interface SeedBillerDefinition {
   }>;
 }
 
+const PRISMA_BILLER_CATEGORY: Record<BillerCategory, PrismaBillerCategory> = {
+  ELECTRICITY: "ELECTRICITY",
+  WATER: "WATER",
+  MOBILE_TOPUP: "MOBILE_TOPUP",
+  INTERNET: "INTERNET",
+};
+
 export const DEFAULT_BILLER_CATALOG_SEEDS: readonly SeedBillerDefinition[] = [
   {
     code: "ELECTROCO",
@@ -148,7 +155,7 @@ export async function seedBillerCatalog(prisma: PrismaClient): Promise<void> {
           billerId: biller.id,
           serviceCode: svcDef.serviceCode,
           name: svcDef.name,
-          category: svcDef.category as PrismaBillerCategory,
+          category: PRISMA_BILLER_CATEGORY[svcDef.category],
           minAmount: new Prisma.Decimal(svcDef.minAmount),
           maxAmount: new Prisma.Decimal(svcDef.maxAmount),
           inputFields: inputFieldsJson,
@@ -156,7 +163,7 @@ export async function seedBillerCatalog(prisma: PrismaClient): Promise<void> {
         },
         update: {
           name: svcDef.name,
-          category: svcDef.category as PrismaBillerCategory,
+          category: PRISMA_BILLER_CATEGORY[svcDef.category],
           minAmount: new Prisma.Decimal(svcDef.minAmount),
           maxAmount: new Prisma.Decimal(svcDef.maxAmount),
           inputFields: inputFieldsJson,

@@ -99,20 +99,13 @@ export class NotificationServiceImpl implements NotificationService {
       };
     }
     if (event.eventType === PAYMENT_EVENT_TYPES.FAILED) {
-      const payload = event.payload as unknown as {
-        paymentId: string;
-        customerId: string;
-        billerCode?: string;
-        totalAmount: string;
-        reason: string;
-      };
       return {
-        customerId: payload.customerId,
+        customerId: event.payload.customerId,
         template: "PAYMENT_FAILED_REFUNDED",
         variables: {
-          billerCode: payload.billerCode ?? "",
-          totalAmount: payload.totalAmount,
-          failureReason: payload.reason,
+          billerCode: event.payload.billerCode,
+          totalAmount: event.payload.totalAmount,
+          failureReason: event.payload.failureReason,
         },
       };
     }

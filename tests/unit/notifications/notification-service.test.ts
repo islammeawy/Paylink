@@ -75,6 +75,15 @@ describe("NotificationService Phase 3", () => {
     expect(renderNotification("PAYMENT_FAILED_REFUNDED", {
       billerCode: "TOPUPNET", totalAmount: "21.00", failureReason: "Biller declined",
     }).body).toContain("Biller declined");
+    expect(renderNotification("PAYMENT_REJECTED", {
+      billerCode: "TOPUPNET",
+      totalAmount: "21.00",
+      reason: "Daily payment limit exceeded",
+    }).body).toContain("Daily payment limit exceeded");
+    expect(renderNotification("PAYMENT_PENDING_UNKNOWN", {
+      billerCode: "TOPUPNET",
+      totalAmount: "21.00",
+    }).body).toContain("still being checked");
   });
 
   it("retries failed deliveries three times then records undelivered without payment dependencies", async () => {

@@ -1,10 +1,10 @@
-# PayLink Phase 2 — Final Implementation Summary (Phases 1–3)
+# PayLink Phase 2 — Final Implementation & Verification Summary (Phases 1–4)
 
 Date: 2026-12-13
 
 ## Scope
 
-Completed the Phase 1 Docker catch-up and Student 3 Phase 2 payment orchestration and Phase 3 notifications work. Phases 4–5 were not started.
+Completed the Phase 1 Docker catch-up, Student 3 Phase 2 payment orchestration, Phase 3 notifications, and Phase 4 automated payment/notification verification. Phase 5 was not started.
 
 ## Changes
 
@@ -27,6 +27,13 @@ Completed the Phase 1 Docker catch-up and Student 3 Phase 2 payment orchestratio
 - Provider attempts are counted in `notification_logs`. Failed sends retry after `NOTIFICATION_RETRY_DELAY_MS` (5 seconds by default); after the third failed attempt they become `UNDELIVERED`. Delivery is claimed with an optimistic database update to avoid simultaneous duplicate attempts from multiple API replicas.
 - Notification code only writes notification logs and consumes outbox rows. It has no payment service dependency and never updates payment state or wallet records.
 
+## Phase 4 — Payment and notification lifecycle tests
+
+- Added `tests/integration/payment-processing/payment-lifecycle.integration.test.ts` to exercise the payment service and notification service together through the agreed wallet, catalog, fee, fraud, and biller ports. Port test doubles avoid imports into other students' internal folders.
+- Covered duplicate payment requests, a simulated 12-second ElectroCo timeout with held funds, AquaCo refusal and failure SMS, three failed SMS deliveries ending as `UNDELIVERED`, duplicate TopUpNet success callbacks, and unknown-state queries that never resubmit or release held funds.
+- Added `tests/unit/payment-processing/payment-retry-schedule.test.ts` to verify persisted retry times at 1, 5, and 15 minutes, and `payment-history.repository.test.ts` to verify state-history and outbox rows for each valid payment transition. Existing state-machine tests cover invalid transitions.
+- Fixed the failed-payment notification mapper to use the agreed `failureReason` event field instead of reading a nonexistent `reason` field.
+
 ## CI integration
 
 - Brought the Docker/Compose image build and application health smoke checks from `origin/main` into the `develop` workflow.
@@ -46,6 +53,8 @@ Completed the Phase 1 Docker catch-up and Student 3 Phase 2 payment orchestratio
 - `develop` had no unresolved merge entries. Its CI workflow was missing the Docker smoke-test steps present on `origin/main`; those steps are now included, with the CI PostgreSQL service isolated on port `5433`.
 - Docker recognized `Dockerfile.dockerignore` and reported the reduced context. The full API image build stalled during `npm ci` and was stopped before any container started.
 - In a Node 22 Alpine container with the workspace mounted, `tsc --noEmit` completed and all unit tests passed: 23 suites, 108 tests. ESLint also completed without reported errors. These checks did not start the application or require database/broker containers.
+- Phase 4 verification used PostgreSQL 17 from `docker compose` (`db` service, healthy on host port 5432), with the two checked-in migrations applied. Jest and ESLint ran in the host test runner against Compose's published database port, matching the repository's CI service topology; the application container image omits test dependencies. `npm run test:cov -- --silent` passed all 36 suites and 151 tests; total line coverage was 77.73%, aggregate module-domain coverage was 86.59% lines and 81.76% branches, and Student 3 payment/notification domain coverage was 100% lines and 76.92% branches. `npm run lint` passed.
+- The lifecycle integration harness uses in-memory repository and provider test doubles; the retry/history repository unit tests mock Prisma calls. The full suite also ran the existing PostgreSQL-backed integration and E2E suites against the Compose database.
 - Compose still has no external broker. Phase 3 uses the existing PostgreSQL outbox as the event source and the API-container notification worker; no RabbitMQ/Kafka transport was added. The event publisher remains an in-memory stub for direct published events.
 - `ConsoleNotificationDelivery` is a provider stub, not an SMS/push/email vendor integration. It logs rendered messages and treats them as delivered. Real credentials/adapters and customer contact/address resolution remain integration work; current recipients are customer IDs.
 - Student 4 webhook ingress must call `handleBillerCallback` or deliver the shared callback event to a consumer.

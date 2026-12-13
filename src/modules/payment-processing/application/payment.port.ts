@@ -40,7 +40,15 @@ export interface PaymentService {
     reason?: string,
   ): Promise<PaymentDto>;
   handleBillerCallback(
-    callback: import("../../../shared/events").BillerCallbackReceivedEventPayload,
-  ): Promise<PaymentDto>;
+    billerCode: string,
+    callbackKey: string,
+    payload: unknown,
+  ): Promise<{ duplicate: boolean; payment?: PaymentDto }>;
+  findByBillerReference(
+    billerCode: string,
+    billerReference: string,
+  ): Promise<PaymentDto | null>;
+  getUnknownRetryDelays(): Promise<number[]>;
+  setUnknownRetryDelays(delays: number[], actorId: string): Promise<number[]>;
   processDueRetries(now?: Date, limit?: number): Promise<number>;
 }

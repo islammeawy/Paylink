@@ -22,9 +22,12 @@ describe("DomainExceptionFilter", () => {
 
     expect(status).toHaveBeenCalledWith(422);
     expect(json).toHaveBeenCalledWith({
-      statusCode: 422,
+      type: "https://paylink.local/problems/domain-error",
+      title: "ValidationError",
+      status: 422,
+      detail: "Amount below minimum",
       errorCode: "BELOW_MINIMUM_PAYMENT_AMOUNT",
-      message: "Amount below minimum",
+      path: undefined,
       details: { minimum: "5.00" },
     });
   });
@@ -43,9 +46,12 @@ describe("DomainExceptionFilter", () => {
 
     expect(status).toHaveBeenCalledWith(404);
     expect(json).toHaveBeenCalledWith({
-      statusCode: 404,
+      type: "https://paylink.local/problems/domain-error",
+      title: "NotFoundError",
+      status: 404,
+      detail: "Biller not found",
       errorCode: "BILLER_NOT_FOUND",
-      message: "Biller not found",
+      path: undefined,
     });
   });
 });

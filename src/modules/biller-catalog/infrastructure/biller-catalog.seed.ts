@@ -1,4 +1,4 @@
-import { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, PrismaClient, type BillerCategory as PrismaBillerCategory } from "@prisma/client";
 import { buildDatabaseUrl } from "../../../infrastructure/database/prisma.service";
 import type { BillerCategory, InputFieldSchema } from "../domain";
 
@@ -15,6 +15,13 @@ interface SeedBillerDefinition {
     inputFields: InputFieldSchema[];
   }>;
 }
+
+const PRISMA_BILLER_CATEGORY: Record<BillerCategory, PrismaBillerCategory> = {
+  ELECTRICITY: "ELECTRICITY",
+  WATER: "WATER",
+  MOBILE_TOPUP: "MOBILE_TOPUP",
+  INTERNET: "INTERNET",
+};
 
 export const DEFAULT_BILLER_CATALOG_SEEDS: readonly SeedBillerDefinition[] = [
   {
@@ -148,7 +155,7 @@ export async function seedBillerCatalog(prisma: PrismaClient): Promise<void> {
           billerId: biller.id,
           serviceCode: svcDef.serviceCode,
           name: svcDef.name,
-          category: svcDef.category,
+          category: PRISMA_BILLER_CATEGORY[svcDef.category],
           minAmount: new Prisma.Decimal(svcDef.minAmount),
           maxAmount: new Prisma.Decimal(svcDef.maxAmount),
           inputFields: inputFieldsJson,
@@ -156,7 +163,7 @@ export async function seedBillerCatalog(prisma: PrismaClient): Promise<void> {
         },
         update: {
           name: svcDef.name,
-          category: svcDef.category,
+          category: PRISMA_BILLER_CATEGORY[svcDef.category],
           minAmount: new Prisma.Decimal(svcDef.minAmount),
           maxAmount: new Prisma.Decimal(svcDef.maxAmount),
           inputFields: inputFieldsJson,

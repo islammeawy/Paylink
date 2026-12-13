@@ -6,6 +6,7 @@ import {
   PaymentStateMachine,
   PaymentStateRegistry,
 } from "../../../src/modules/payment-processing/domain";
+import { IdempotencyRecord } from "../../../src/modules/payment-processing/domain";
 
 function createInitiatedPayment() {
   return new Payment({
@@ -169,5 +170,24 @@ describe("Payment state machine", () => {
       payment.transition(PaymentState.FUNDS_HELD, "Valid cause", " "),
     ).toThrow(ValidationError);
     expect(payment.state).toBe(PaymentState.INITIATED);
+  });
+
+  it("replays identical idempotency responses and rejects conflicting payloads", () => {
+    const record = new IdempotencyRecord({
+      customerId: "customer-1",
+      idempotencyKey: "idem-1",
+      requestHash: "hash-a",
+      status: "COMPLETED",
+      responsePayload: { paymentId: "payment-1", state: "COMPLETED" },
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+
+    expect(record.replayOrConflict("hash-a")).toEqual({
+      paymentId: "payment-1",
+      state: "COMPLETED",
+    });
+    expect(() => record.replayOrConflict("hash-b")).toThrow(
+      "Idempotency key was already used with a different request",
+    );
   });
 });

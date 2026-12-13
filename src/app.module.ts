@@ -7,6 +7,8 @@ import { BillerCatalogModule } from "./modules/biller-catalog/biller-catalog.mod
 import { FeesCommissionsModule } from "./modules/fees-commissions/fees-commissions.module";
 import { FraudChecksModule } from "./modules/fraud-checks/fraud-checks.module";
 import { PaymentProcessingModule } from "./modules/payment-processing/payment-processing.module";
+import { NotificationsModule } from "./modules/notifications/notifications.module";
+import { ReconciliationModule } from "./modules/reconciliation/reconciliation.module";
 
 @Module({
   imports: [
@@ -16,6 +18,8 @@ import { PaymentProcessingModule } from "./modules/payment-processing/payment-pr
     FraudChecksModule,
     AccountsWalletModule,
     PaymentProcessingModule,
+    NotificationsModule,
+    ReconciliationModule,
   ],
   controllers: [AppController],
   providers: [AppService],

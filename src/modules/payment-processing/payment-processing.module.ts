@@ -13,12 +13,14 @@ import {
   PaymentRetryWorker,
   PaymentServiceImpl,
 } from "./application";
+import { PaymentController } from "./api/payment.controller";
 import {
   PrismaPaymentRepository,
   StubPaymentEventPublisher,
 } from "./infrastructure";
 
 @Module({
+  controllers: [PaymentController],
   imports: [
     DatabaseModule,
     AccountsWalletModule,

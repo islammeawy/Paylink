@@ -1,3 +1,5 @@
+export { type DomainEventConsumer } from "./domain-events";
+
 export {
   PAYMENT_EVENT_TYPES,
   type DomainEventEnvelope,

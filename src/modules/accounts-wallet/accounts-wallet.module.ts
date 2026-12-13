@@ -6,9 +6,11 @@ import {
   WalletServiceImpl,
 } from "./application";
 import { PrismaWalletRepository } from "./infrastructure";
+import { WalletController } from "./api/wallet.controller";
 
 @Module({
   imports: [DatabaseModule],
+  controllers: [WalletController],
   providers: [
     PrismaWalletRepository,
     {

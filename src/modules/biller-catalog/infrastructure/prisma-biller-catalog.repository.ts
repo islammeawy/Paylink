@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import {
   Prisma,
+  type BillerCategory as PrismaBillerCategory,
   type Biller as PrismaBiller,
   type BillerService as PrismaBillerService,
 } from "@prisma/client";
@@ -161,7 +162,7 @@ export class PrismaBillerCatalogRepository
           billerId: service.billerId,
           serviceCode: service.serviceCode,
           name: service.name,
-          category: service.category,
+          category: service.category as PrismaBillerCategory,
           minAmount: new Prisma.Decimal(service.minAmount.toFixedString(4)),
           maxAmount: new Prisma.Decimal(service.maxAmount.toFixedString(4)),
           inputFields: inputFieldsJson,
@@ -169,7 +170,7 @@ export class PrismaBillerCatalogRepository
         },
         update: {
           name: service.name,
-          category: service.category,
+          category: service.category as PrismaBillerCategory,
           minAmount: new Prisma.Decimal(service.minAmount.toFixedString(4)),
           maxAmount: new Prisma.Decimal(service.maxAmount.toFixedString(4)),
           inputFields: inputFieldsJson,

@@ -478,6 +478,20 @@ model RetryAttempt {
   @@map("retry_attempts")
 }
 
+model BillerCallbackEvent {
+  id          String   @id @default(uuid())
+  billerCode  String   @map("biller_code")
+  callbackKey String   @unique @map("callback_key")
+  payloadHash String   @map("payload_hash")
+  paymentId   String?  @map("payment_id")
+  outcome     String
+  processedAt DateTime @default(now()) @map("processed_at")
+
+  @@index([billerCode, processedAt])
+  @@index([paymentId])
+  @@map("biller_callback_events")
+}
+
 // === Reconciliation: settlement imports and match reports ===
 
 enum SettlementFileStatus {

@@ -1,4 +1,5 @@
 export const BILLER_ADAPTER_PORT = Symbol("BILLER_ADAPTER_PORT");
+export const UNKNOWN_RETRY_DELAYS_MINUTES = [1, 5, 15] as const;
 
 export interface BillerInquiryRequest {
   billerCode: string;
@@ -11,6 +12,17 @@ export interface BillerPaymentRequest {
   billReference: string;
   amount: string;
   billerReference?: string;
+}
+
+export interface BillerInquiryOutcome {
+  billReference: string;
+  billAmount: string;
+  billerStatus: "DUE" | "PAID" | "NOT_FOUND";
+}
+
+export interface BillerCallbackOutcome {
+  duplicate: boolean;
+  paymentOutcome: BillerPaymentOutcome;
 }
 
 export type BillerPaymentOutcome =
@@ -31,9 +43,14 @@ export type BillerPaymentOutcome =
     };
 
 export interface BillerAdapterPort {
+  inquire(request: BillerInquiryRequest): Promise<BillerInquiryOutcome>;
   pay(request: BillerPaymentRequest): Promise<BillerPaymentOutcome>;
   queryStatus(
     billerCode: string,
     paymentReference: string,
   ): Promise<BillerPaymentOutcome>;
+  handleCallback(
+    callbackKey: string,
+    payload: unknown,
+  ): Promise<BillerCallbackOutcome>;
 }

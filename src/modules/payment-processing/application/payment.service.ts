@@ -3,7 +3,6 @@ import { Inject, Injectable } from "@nestjs/common";
 import { ConflictError, NotFoundError, ValidationError } from "../../../shared/errors";
 import {
   PAYMENT_EVENT_TYPES,
-  type BillerCallbackReceivedEventPayload,
   type PayLinkDomainEvent,
 } from "../../../shared/events";
 import { WALLET_SERVICE, type WalletService } from "../../accounts-wallet/application/wallet.port";
@@ -488,77 +487,6 @@ export class PaymentServiceImpl implements PaymentService {
     return this.toDto(resolved);
   }
 
-  async handleBillerCallback(callback: BillerCallbackReceivedEventPayload): Promise<PaymentDto> {
-    if (!callback.callbackId.trim()) {
-      throw new ValidationError("Callback ID is required", "BILLER_CALLBACK_ID_REQUIRED");
-    }
-    const paymentId = callback.paymentId ?? callback.paymentReference;
-    if (callback.paymentId && callback.paymentId !== callback.paymentReference) {
-      throw new ValidationError("Callback payment identifiers do not match", "BILLER_CALLBACK_MISMATCH");
-    }
-    const record = await this.requirePayment(paymentId);
-    if (record.billerCode !== callback.billerCode) {
-      throw new ValidationError("Callback biller does not match payment", "BILLER_CALLBACK_MISMATCH");
-    }
-    const hash = this.hashPayload({
-      billerCode: callback.billerCode,
-      paymentId: callback.paymentId,
-      paymentReference: callback.paymentReference,
-      billerTransactionRef: callback.billerTransactionRef,
-      status: callback.status,
-      errorCode: callback.errorCode,
-      reason: callback.reason,
-    });
-    const key = `callback:${callback.callbackId}`;
-    const acquired = await this.payments.acquireIdempotency(record.customerId, key, hash);
-    if (acquired.kind === "CONFLICT") {
-      throw new ConflictError("Callback ID was reused with different content", "BILLER_CALLBACK_CONFLICT");
-    }
-    if (acquired.kind === "REPLAY" || acquired.kind === "PROCESSING") {
-      return this.toDto(await this.requirePayment(paymentId));
-    }
-
-    try {
-      let result: PaymentDto;
-      if (record.state === PaymentState.UNKNOWN) {
-        result = await this.resolveUnknown(
-          paymentId,
-          callback.status === "SUCCESS" ? "CONFIRMED" : "REFUSED",
-          callback.billerTransactionRef,
-          callback.reason ?? callback.errorCode,
-        );
-      } else if (record.state === PaymentState.SENT_TO_BILLER) {
-        // Reuse the same resolution path only after recording the state the resolver accepts.
-        await this.payments.transitionPayment(
-          paymentId,
-          PaymentState.UNKNOWN,
-          "Asynchronous biller callback received",
-          "SYSTEM",
-        );
-        await this.payments.scheduleUnknownRetries(paymentId, new Date());
-        result = await this.resolveUnknown(
-          paymentId,
-          callback.status === "SUCCESS" ? "CONFIRMED" : "REFUSED",
-          callback.billerTransactionRef,
-          callback.reason ?? callback.errorCode,
-        );
-      } else {
-        result = this.toDto(record);
-      }
-      await this.payments.storeIdempotencyResponse(
-        record.customerId,
-        key,
-        paymentId,
-        "COMPLETED",
-        result,
-      );
-      return result;
-    } catch (error) {
-      await this.payments.releaseProcessingIdempotency(record.customerId, key);
-      throw error;
-    }
-  }
-
   async processDueRetries(now = new Date(), limit = 100): Promise<number> {
     const due = await this.payments.listDueUnknownRetries(now, limit);
     for (const attempt of due) {
@@ -642,6 +570,80 @@ export class PaymentServiceImpl implements PaymentService {
       aggregateType: "Payment",
       payload,
     } as PayLinkDomainEvent);
+  }
+
+  async handleBillerCallback(
+    billerCode: string,
+    callbackKey: string,
+    payload: unknown,
+  ): Promise<{ duplicate: boolean; payment?: PaymentDto }> {
+    if (!callbackKey.trim()) {
+      throw new ValidationError("Callback key is required", "BILLER_CALLBACK_KEY_REQUIRED");
+    }
+    const payloadHash = this.hashPayload(payload);
+    const value = (payload ?? {}) as Record<string, unknown>;
+    const paymentReference =
+      typeof value.paymentReference === "string"
+        ? value.paymentReference
+        : typeof value.paymentId === "string"
+          ? value.paymentId
+          : undefined;
+
+    const claimed = await this.payments.claimBillerCallback(
+      billerCode,
+      callbackKey,
+      payloadHash,
+      paymentReference,
+    );
+    if (!claimed) {
+      return { duplicate: true };
+    }
+
+    const callback = await this.biller.handleCallback(callbackKey, {
+      ...(typeof payload === "object" && payload ? payload as Record<string, unknown> : {}),
+      billerCode,
+    });
+    if (callback.duplicate || callback.paymentOutcome.status === "UNKNOWN") {
+      return callback.duplicate ? { duplicate: true } : { duplicate: false };
+    }
+
+    if (!paymentReference) {
+      throw new ValidationError(
+        "Callback must identify a PayLink payment",
+        "BILLER_CALLBACK_PAYMENT_REQUIRED",
+      );
+    }
+    const payment = await this.resolveUnknown(
+      paymentReference,
+      callback.paymentOutcome.status === "CONFIRMED" ? "CONFIRMED" : "REFUSED",
+      callback.paymentOutcome.billerReference,
+      callback.paymentOutcome.status === "REFUSED"
+        ? callback.paymentOutcome.reasonCode
+        : undefined,
+    );
+    return { duplicate: false, payment };
+  }
+
+  async findByBillerReference(
+    billerCode: string,
+    billerReference: string,
+  ): Promise<PaymentDto | null> {
+    const payment = await this.payments.findByBillerReference(
+      billerCode,
+      billerReference,
+    );
+    return payment ? this.toDto(payment) : null;
+  }
+
+  async getUnknownRetryDelays(): Promise<number[]> {
+    return this.payments.getUnknownRetryDelays();
+  }
+
+  async setUnknownRetryDelays(
+    delays: number[],
+    actorId: string,
+  ): Promise<number[]> {
+    return this.payments.setUnknownRetryDelays(delays, actorId);
   }
 
   private async storeRejectedIdempotency(

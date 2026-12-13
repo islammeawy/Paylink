@@ -63,7 +63,19 @@ export interface PaymentRepositoryPort {
     customerId: string,
     idempotencyKey: string,
   ): Promise<PaymentRecordDto | null>;
-  scheduleUnknownRetries(paymentId: string, from: Date): Promise<void>;
+  scheduleUnknownRetries(paymentId: string, now?: Date): Promise<Date[] | void>;
+  claimBillerCallback(
+    billerCode: string,
+    callbackKey: string,
+    payloadHash: string,
+    paymentId?: string,
+  ): Promise<boolean>;
+  getUnknownRetryDelays(): Promise<number[]>;
+  setUnknownRetryDelays(delays: number[], actorId: string): Promise<number[]>;
+  findByBillerReference(
+    billerCode: string,
+    billerReference: string,
+  ): Promise<PaymentRecordDto | null>;
   listDueUnknownRetries(now: Date, limit: number): Promise<DueRetryAttemptDto[]>;
   completeRetryAttempt(
     id: string,

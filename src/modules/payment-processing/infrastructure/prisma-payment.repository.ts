@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../../../infrastructure/database/prisma.service";
@@ -304,16 +304,130 @@ export class PrismaPaymentRepository implements PaymentRepositoryPort {
     return payment ? this.toPaymentDto(payment) : null;
   }
 
-  async scheduleUnknownRetries(paymentId: string, from: Date): Promise<void> {
-    const delays = [60_000, 5 * 60_000, 15 * 60_000];
+  async scheduleUnknownRetries(paymentId: string, now = new Date()): Promise<Date[]> {
+    const delaysMinutes = await this.getUnknownRetryDelays();
+    const scheduledAt = delaysMinutes.map((minutes) =>
+      new Date(now.getTime() + minutes * 60 * 1000),
+    );
+
     await this.prisma.retryAttempt.createMany({
-      data: delays.map((delay, index) => ({
+      data: scheduledAt.map((at, index) => ({
+        id: randomUUID(),
         paymentId,
         attemptNo: index + 1,
-        scheduledAt: new Date(from.getTime() + delay),
+        scheduledAt: at,
+        status: "PENDING",
       })),
       skipDuplicates: true,
     });
+
+    return scheduledAt;
+  }
+
+  async claimBillerCallback(
+    billerCode: string,
+    callbackKey: string,
+    payloadHash: string,
+    paymentId?: string,
+  ): Promise<boolean> {
+    try {
+      await this.prisma.billerCallbackEvent.create({
+        data: {
+          id: randomUUID(),
+          billerCode,
+          callbackKey,
+          payloadHash,
+          paymentId,
+          outcome: "PROCESSING",
+        },
+      });
+      return true;
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === "P2002"
+      ) {
+        return false;
+      }
+      throw error;
+    }
+  }
+
+  async findByBillerReference(
+    billerCode: string,
+    billerReference: string,
+  ): Promise<PaymentRecordDto | null> {
+    const payment = await this.prisma.payment.findUnique({
+      where: {
+        billerCode_billerReference: {
+          billerCode,
+          billerReference,
+        },
+      },
+    });
+    return payment ? this.toPaymentDto(payment) : null;
+  }
+
+  async getUnknownRetryDelays(): Promise<number[]> {
+    const config = await this.prisma.systemConfig.findUnique({
+      where: { key: "payment.unknown_retry_delays_minutes" },
+    });
+    if (!config) {
+      return [1, 5, 15];
+    }
+    const parsed = config.value
+      .split(",")
+      .map((value) => Number(value.trim()))
+      .filter((value) => Number.isInteger(value) && value > 0);
+    return parsed.length === 3 ? parsed : [1, 5, 15];
+  }
+
+  async setUnknownRetryDelays(
+    delays: number[],
+    actorId: string,
+  ): Promise<number[]> {
+    if (
+      delays.length !== 3 ||
+      delays.some((delay) => !Number.isInteger(delay) || delay <= 0)
+    ) {
+      throw new ValidationError(
+        "Unknown retry delays must contain exactly three positive minute values",
+        "INVALID_RETRY_DELAYS",
+      );
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.systemConfig.upsert({
+        where: { key: "payment.unknown_retry_delays_minutes" },
+        create: {
+          key: "payment.unknown_retry_delays_minutes",
+          value: delays.join(","),
+          description: "Unknown-payment retry delays in minutes",
+          updatedBy: actorId,
+        },
+        update: {
+          value: delays.join(","),
+          updatedBy: actorId,
+        },
+      });
+      await tx.auditLog.create({
+        data: {
+          id: randomUUID(),
+          actorId,
+          actorRole: "ADMIN",
+          action: "UNKNOWN_RETRY_DELAYS_UPDATED",
+          targetEntity: "SystemConfig",
+          referenceId: "payment.unknown_retry_delays_minutes",
+          newValue: this.toJson({ delays }),
+          reason: "Runtime Unknown-payment retry configuration updated",
+          payloadHash: createHash("sha256")
+            .update(JSON.stringify({ delays, actorId }))
+            .digest("hex"),
+        },
+      });
+    });
+
+    return delays;
   }
 
   async listDueUnknownRetries(now: Date, limit: number): Promise<DueRetryAttemptDto[]> {

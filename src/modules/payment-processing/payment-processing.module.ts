@@ -9,6 +9,7 @@ import {
   PAYMENT_EVENT_PUBLISHER_PORT,
   PAYMENT_REPOSITORY,
   PAYMENT_SERVICE,
+  PaymentRetryWorker,
   PaymentServiceImpl,
 } from "./application";
 import {
@@ -37,6 +38,7 @@ import {
       useExisting: StubPaymentEventPublisher,
     },
     PaymentServiceImpl,
+    PaymentRetryWorker,
     {
       provide: PAYMENT_SERVICE,
       useExisting: PaymentServiceImpl,

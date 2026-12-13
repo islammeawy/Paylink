@@ -8,6 +8,7 @@ import type {
   CreatePaymentRecord,
   IdempotencyAcquireResult,
   LockBillInquiryDto,
+  DueRetryAttemptDto,
   PaymentRecordDto,
   PaymentRepositoryPort,
 } from "../application/payment.repository.port";
@@ -97,6 +98,15 @@ export class PrismaPaymentRepository implements PaymentRepositoryPort {
         paymentId,
         responsePayload: this.toJson(responsePayload),
       },
+    });
+  }
+
+  async releaseProcessingIdempotency(
+    customerId: string,
+    idempotencyKey: string,
+  ): Promise<void> {
+    await this.prisma.idempotencyKey.deleteMany({
+      where: { customerId, idempotencyKey, status: "PROCESSING" },
     });
   }
 
@@ -241,6 +251,7 @@ export class PrismaPaymentRepository implements PaymentRepositoryPort {
   async findPayment(paymentId: string): Promise<PaymentRecordDto | null> {
     const payment = await this.prisma.payment.findUnique({
       where: { id: paymentId },
+      include: { inquiry: { select: { billReference: true } } },
     });
     return payment ? this.toPaymentDto(payment) : null;
   }
@@ -256,8 +267,56 @@ export class PrismaPaymentRepository implements PaymentRepositoryPort {
           idempotencyKey,
         },
       },
+      include: { inquiry: { select: { billReference: true } } },
     });
     return payment ? this.toPaymentDto(payment) : null;
+  }
+
+  async scheduleUnknownRetries(paymentId: string, from: Date): Promise<void> {
+    const delays = [60_000, 5 * 60_000, 15 * 60_000];
+    await this.prisma.retryAttempt.createMany({
+      data: delays.map((delay, index) => ({
+        paymentId,
+        attemptNo: index + 1,
+        scheduledAt: new Date(from.getTime() + delay),
+      })),
+      skipDuplicates: true,
+    });
+  }
+
+  async listDueUnknownRetries(now: Date, limit: number): Promise<DueRetryAttemptDto[]> {
+    return this.prisma.retryAttempt.findMany({
+      where: {
+        status: "PENDING",
+        scheduledAt: { lte: now },
+        payment: { state: "UNKNOWN" },
+      },
+      orderBy: [{ scheduledAt: "asc" }, { attemptNo: "asc" }],
+      take: limit,
+      select: { id: true, paymentId: true, attemptNo: true },
+    });
+  }
+
+  async completeRetryAttempt(
+    id: string,
+    outcome: "SUCCEEDED" | "FAILED" | "EXHAUSTED",
+    error?: string,
+  ): Promise<void> {
+    await this.prisma.retryAttempt.updateMany({
+      where: { id, status: "PENDING" },
+      data: { status: outcome, performedAt: new Date(), error },
+    });
+  }
+
+  async exhaustPendingRetries(paymentId: string): Promise<void> {
+    await this.prisma.retryAttempt.updateMany({
+      where: { paymentId, status: "PENDING" },
+      data: {
+        status: "EXHAUSTED",
+        performedAt: new Date(),
+        error: "Payment was resolved before this retry became due",
+      },
+    });
   }
 
   private toPaymentDto(payment: {
@@ -274,12 +333,14 @@ export class PrismaPaymentRepository implements PaymentRepositoryPort {
     state: string;
     billerReference: string | null;
     failureReason: string | null;
+    inquiry?: { billReference: string } | null;
   }): PaymentRecordDto {
     return {
       id: payment.id,
       customerId: payment.customerId,
       agentId: payment.agentId ?? undefined,
       inquiryId: payment.inquiryId ?? undefined,
+      billReference: payment.inquiry?.billReference,
       idempotencyKey: payment.idempotencyKey,
       billerCode: payment.billerCode,
       serviceId: payment.serviceId,

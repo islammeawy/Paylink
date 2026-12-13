@@ -39,4 +39,8 @@ export interface PaymentService {
     billerReference?: string,
     reason?: string,
   ): Promise<PaymentDto>;
+  handleBillerCallback(
+    callback: import("../../../shared/events").BillerCallbackReceivedEventPayload,
+  ): Promise<PaymentDto>;
+  processDueRetries(now?: Date, limit?: number): Promise<number>;
 }

@@ -73,6 +73,39 @@ class InMemoryPaymentRepository implements PaymentRepositoryPort {
   dueRetries: DueRetryAttemptDto[] = [];
   createPaymentCount = 0;
   private sequence = 0;
+  private readonly claimedCallbacks = new Set<string>();
+
+  async claimBillerCallback(
+    billerCode: string,
+    callbackKey: string,
+  ): Promise<boolean> {
+    const key = `${billerCode}:${callbackKey}`;
+    if (this.claimedCallbacks.has(key)) {
+      return false;
+    }
+    this.claimedCallbacks.add(key);
+    return true;
+  }
+
+  async getUnknownRetryDelays(): Promise<number[]> {
+    return [1, 5, 15];
+  }
+
+  async setUnknownRetryDelays(delays: number[]): Promise<number[]> {
+    return delays;
+  }
+
+  async findByBillerReference(
+    billerCode: string,
+    billerReference: string,
+  ): Promise<PaymentRecordDto | null> {
+    for (const payment of this.payments.values()) {
+      if (payment.billerCode === billerCode && payment.billerReference === billerReference) {
+        return payment;
+      }
+    }
+    return null;
+  }
 
   async acquireIdempotency(
     customerId: string,
@@ -331,7 +364,15 @@ function createLifecycle(
       status: "UNKNOWN",
       message: "Still waiting for biller confirmation",
     }),
-  } as jest.Mocked<BillerAdapterPort>;
+    handleCallback: jest.fn().mockImplementation(async (_key: string, body: Record<string, unknown>) => ({
+      duplicate: false,
+      paymentReference: String(body.paymentReference ?? body.paymentId ?? ""),
+      paymentOutcome: {
+        status: "CONFIRMED" as const,
+        billerReference: String(body.billerTransactionRef ?? "topupnet-tx-1"),
+      },
+    })),
+  } as unknown as jest.Mocked<BillerAdapterPort>;
   const delivery = { deliver: jest.fn().mockResolvedValue(undefined) } as jest.Mocked<NotificationDeliveryPort>;
   const notifications = new NotificationServiceImpl(notificationRepository, delivery);
   const events = {
@@ -494,11 +535,20 @@ describe("Payment Processing + Notifications lifecycle integration", () => {
       receivedAt: "2026-12-13T12:00:00.000Z",
     };
 
-    const first = await lifecycle.payments.handleBillerCallback(callback);
-    const duplicate = await lifecycle.payments.handleBillerCallback(callback);
+    const first = await lifecycle.payments.handleBillerCallback(
+      callback.billerCode,
+      "cb-1",
+      callback,
+    );
+    const duplicate = await lifecycle.payments.handleBillerCallback(
+      callback.billerCode,
+      "cb-1",
+      callback,
+    );
 
-    expect(first.state).toBe(PaymentState.COMPLETED);
-    expect(duplicate).toEqual(first);
+    expect(first.duplicate).toBe(false);
+    expect(first.payment?.state).toBe(PaymentState.COMPLETED);
+    expect(duplicate).toEqual({ duplicate: true });
     expect(lifecycle.wallet.capture).toHaveBeenCalledTimes(1);
     expect(lifecycle.wallet.release).not.toHaveBeenCalled();
     expect(lifecycle.repository.histories.get(pending.id)?.filter(

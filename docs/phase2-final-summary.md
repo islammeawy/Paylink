@@ -27,9 +27,15 @@ Completed the Phase 1 Docker catch-up and Student 3 Phase 2 payment orchestratio
 - Provider attempts are counted in `notification_logs`. Failed sends retry after `NOTIFICATION_RETRY_DELAY_MS` (5 seconds by default); after the third failed attempt they become `UNDELIVERED`. Delivery is claimed with an optimistic database update to avoid simultaneous duplicate attempts from multiple API replicas.
 - Notification code only writes notification logs and consumes outbox rows. It has no payment service dependency and never updates payment state or wallet records.
 
+## CI integration
+
+- Brought the Docker/Compose image build and application health smoke checks from `origin/main` into the `develop` workflow.
+- Mapped the workflow's PostgreSQL test service to host port `5433` and updated `DB_PORT`/`DATABASE_URL` for tests. Compose can then publish its own database on host port `5432` during the final stack smoke check without a bind conflict.
+- Added Compose configuration validation and unconditional stack cleanup.
+
 ## Files changed
 
-- Docker/configuration: `Dockerfile.dockerignore`, `.env.example`, `docker-compose.yml`
+- Docker/CI configuration: `Dockerfile.dockerignore`, `.env.example`, `docker-compose.yml`, `.github/workflows/ci.yml`
 - Payment Processing: `src/modules/payment-processing/application/index.ts`, `payment.port.ts`, `payment.repository.port.ts`, `payment.service.ts`, new `payment-retry.worker.ts`, `src/modules/payment-processing/infrastructure/prisma-payment.repository.ts`, `payment-processing.module.ts`
 - Notifications: `src/modules/notifications/domain/message-templates.ts`, `application/notification.port.ts`, `notification.service.ts`, `notification.worker.ts`, `application/index.ts`, `infrastructure/prisma-notification.repository.ts`, `console-notification-delivery.ts`, `infrastructure/index.ts`, `notifications.module.ts`
 - Tests: `tests/unit/payment-processing/payment-service.test.ts`, `tests/unit/notifications/notification-service.test.ts`, `tests/unit/notifications/notification-repository.test.ts`
@@ -37,6 +43,7 @@ Completed the Phase 1 Docker catch-up and Student 3 Phase 2 payment orchestratio
 ## Verification and remaining integration work
 
 - `docker compose config --quiet` passed; `docker compose ps --all` showed no running containers; `git diff --check` passed.
+- `develop` had no unresolved merge entries. Its CI workflow was missing the Docker smoke-test steps present on `origin/main`; those steps are now included, with the CI PostgreSQL service isolated on port `5433`.
 - Docker recognized `Dockerfile.dockerignore` and reported the reduced context. The full API image build stalled during `npm ci` and was stopped before any container started.
 - In a Node 22 Alpine container with the workspace mounted, `tsc --noEmit` completed and all unit tests passed: 23 suites, 108 tests. ESLint also completed without reported errors. These checks did not start the application or require database/broker containers.
 - Compose still has no external broker. Phase 3 uses the existing PostgreSQL outbox as the event source and the API-container notification worker; no RabbitMQ/Kafka transport was added. The event publisher remains an in-memory stub for direct published events.

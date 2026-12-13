@@ -31,6 +31,7 @@ export interface CreatePaymentRecord {
   feeAmount: string;
   totalAmount: string;
   state: PaymentState;
+  failureReason?: string;
 }
 
 export interface PaymentRepositoryPort {
@@ -46,6 +47,7 @@ export interface PaymentRepositoryPort {
     status: "PROCESSING" | "COMPLETED" | "FAILED",
     responsePayload: unknown,
   ): Promise<void>;
+  releaseProcessingIdempotency(customerId: string, idempotencyKey: string): Promise<void>;
   lockBillInquiry(inquiryId: string, customerId: string): Promise<LockBillInquiryDto>;
   createPayment(record: CreatePaymentRecord): Promise<{ id: string }>;
   transitionPayment(
@@ -61,7 +63,7 @@ export interface PaymentRepositoryPort {
     customerId: string,
     idempotencyKey: string,
   ): Promise<PaymentRecordDto | null>;
-  scheduleUnknownRetries(paymentId: string, now?: Date): Promise<Date[]>;
+  scheduleUnknownRetries(paymentId: string, now?: Date): Promise<Date[] | void>;
   claimBillerCallback(
     billerCode: string,
     callbackKey: string,
@@ -74,6 +76,19 @@ export interface PaymentRepositoryPort {
     billerCode: string,
     billerReference: string,
   ): Promise<PaymentRecordDto | null>;
+  listDueUnknownRetries(now: Date, limit: number): Promise<DueRetryAttemptDto[]>;
+  completeRetryAttempt(
+    id: string,
+    outcome: "SUCCEEDED" | "FAILED" | "EXHAUSTED",
+    error?: string,
+  ): Promise<void>;
+  exhaustPendingRetries(paymentId: string): Promise<void>;
+}
+
+export interface DueRetryAttemptDto {
+  id: string;
+  paymentId: string;
+  attemptNo: number;
 }
 
 export interface PaymentRecordDto {
@@ -81,6 +96,7 @@ export interface PaymentRecordDto {
   customerId: string;
   agentId?: string;
   inquiryId?: string;
+  billReference?: string;
   idempotencyKey: string;
   billerCode: string;
   serviceId: string;

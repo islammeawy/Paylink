@@ -1,0 +1,12 @@
+node_modules
+npm-debug.log
+.git
+.github
+.agents
+.codex
+.aws
+tests
+coverage
+.env*
+dist
+README.md

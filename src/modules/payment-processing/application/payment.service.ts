@@ -1,12 +1,25 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Inject, Injectable } from "@nestjs/common";
 import { ConflictError, NotFoundError, ValidationError } from "../../../shared/errors";
+import {
+  PAYMENT_EVENT_TYPES,
+  type BillerCallbackReceivedEventPayload,
+  type PayLinkDomainEvent,
+} from "../../../shared/events";
 import { WALLET_SERVICE, type WalletService } from "../../accounts-wallet/application/wallet.port";
 import { BILLER_CATALOG_SERVICE, type BillerCatalogService } from "../../biller-catalog/application/biller-catalog.port";
 import { FEE_CALCULATOR, type FeeCalculator } from "../../fees-commissions/application/fee-calculator.port";
 import { FRAUD_CHECKER, type FraudChecker } from "../../fraud-checks/application/fraud-checker.port";
-import { BILLER_ADAPTER_PORT, type BillerAdapterPort } from "../../biller-integration/ports";
+import {
+  BILLER_ADAPTER_PORT,
+  type BillerAdapterPort,
+  type BillerPaymentOutcome,
+} from "../../biller-integration/ports";
 import { Payment, PaymentState } from "../domain";
+import {
+  PAYMENT_EVENT_PUBLISHER_PORT,
+  type PaymentEventPublisherPort,
+} from "./payment-event-publisher.port";
 import {
   PAYMENT_REPOSITORY,
   type PaymentRecordDto,
@@ -33,6 +46,8 @@ export class PaymentServiceImpl implements PaymentService {
     private readonly fraud: FraudChecker,
     @Inject(BILLER_ADAPTER_PORT)
     private readonly biller: BillerAdapterPort,
+    @Inject(PAYMENT_EVENT_PUBLISHER_PORT)
+    private readonly eventPublisher: PaymentEventPublisherPort,
   ) {}
 
   async pay(command: PayBillCommand): Promise<PaymentDto> {
@@ -51,36 +66,6 @@ export class PaymentServiceImpl implements PaymentService {
       inputs: command.inputs,
     });
 
-    const idempotency = await this.payments.acquireIdempotency(
-      command.customerId,
-      idempotencyKey,
-      requestHash,
-    );
-
-    if (idempotency.kind === "CONFLICT") {
-      throw new ConflictError(
-        "Idempotency key was already used with a different request",
-        "IDEMPOTENCY_KEY_REUSED",
-        { idempotencyKey },
-      );
-    }
-    if (idempotency.kind === "REPLAY") {
-      if (idempotency.paymentId) {
-        const payment = await this.payments.findPayment(idempotency.paymentId);
-        if (payment) {
-          return this.toDto(payment);
-        }
-      }
-      return this.toStoredResponse(idempotency.responsePayload);
-    }
-    if (idempotency.kind === "PROCESSING") {
-      throw new ConflictError(
-        "The original payment request is still processing",
-        "PAYMENT_REQUEST_PROCESSING",
-        { idempotencyKey },
-      );
-    }
-
     const inquiry = await this.payments.lockBillInquiry(
       command.inquiryId,
       command.customerId,
@@ -88,8 +73,23 @@ export class PaymentServiceImpl implements PaymentService {
     if (inquiry.expiresAt.getTime() <= Date.now()) {
       throw new ValidationError("Bill inquiry has expired", "BILL_INQUIRY_EXPIRED");
     }
+    if (command.billReference !== inquiry.billReference) {
+      throw new ValidationError("Bill reference does not match the inquiry", "BILL_REFERENCE_MISMATCH");
+    }
 
     const service = await this.catalog.getServiceConfig(inquiry.serviceId);
+    const inputCheck = await this.catalog.validatePaymentInput({
+      serviceId: service.serviceId,
+      inputs: command.inputs,
+      amount: inquiry.billAmount,
+    });
+    if (!inputCheck.valid) {
+      throw new ValidationError(
+        "Payment inputs do not satisfy the biller service requirements",
+        "INVALID_PAYMENT_INPUT",
+        { errors: inputCheck.errors ?? [] },
+      );
+    }
     const fee = await this.fees.calculateFee({
       billerId: service.billerId,
       serviceId: service.serviceId,
@@ -103,6 +103,35 @@ export class PaymentServiceImpl implements PaymentService {
       billAmount: fee.totalAmount,
       dailyUsedAmount: "0",
     });
+
+    // Perform read-only validation first, so rejected requests never leave an orphaned
+    // PROCESSING idempotency row. Acquire the key immediately before any payment write.
+    const idempotency = await this.payments.acquireIdempotency(
+      command.customerId,
+      idempotencyKey,
+      requestHash,
+    );
+    if (idempotency.kind === "CONFLICT") {
+      throw new ConflictError(
+        "Idempotency key was already used with a different request",
+        "IDEMPOTENCY_KEY_REUSED",
+        { idempotencyKey },
+      );
+    }
+    if (idempotency.kind === "REPLAY") {
+      if (idempotency.paymentId) {
+        const existing = await this.payments.findPayment(idempotency.paymentId);
+        if (existing) return this.toDto(existing);
+      }
+      return this.toStoredResponse(idempotency.responsePayload);
+    }
+    if (idempotency.kind === "PROCESSING") {
+      throw new ConflictError(
+        "The original payment request is still processing",
+        "PAYMENT_REQUEST_PROCESSING",
+        { idempotencyKey },
+      );
+    }
 
     const payment = new Payment({
       id: randomUUID(),
@@ -135,6 +164,7 @@ export class PaymentServiceImpl implements PaymentService {
         feeAmount: payment.feeAmount.toFixedString(),
         totalAmount: payment.totalAmount.toFixedString(),
         state: PaymentState.REJECTED,
+        failureReason: fraud.message ?? fraud.reasonCode ?? "Fraud check rejected payment",
       });
       await this.storeRejectedIdempotency(
         command.customerId,
@@ -142,6 +172,13 @@ export class PaymentServiceImpl implements PaymentService {
         created.id,
         payment,
       );
+      await this.publishEvent(PAYMENT_EVENT_TYPES.REJECTED, created.id, {
+        paymentId: created.id,
+        customerId: payment.customerId,
+        reasonCode: fraud.reasonCode ?? "FRAUD_POLICY_REJECTED",
+        reason: fraud.message ?? "Fraud check rejected payment",
+        rejectedAt: new Date().toISOString(),
+      });
       return this.toDto(await this.requirePayment(created.id), 422);
     }
 
@@ -203,12 +240,20 @@ export class PaymentServiceImpl implements PaymentService {
       "SYSTEM",
     );
 
-    const outcome = await this.biller.pay({
-      billerCode: payment.billerCode,
-      paymentReference: created.id,
-      billReference: inquiry.billReference,
-      amount: payment.billAmount.toFixedString(),
-    });
+    let outcome: BillerPaymentOutcome;
+    try {
+      outcome = await this.biller.pay({
+        billerCode: payment.billerCode,
+        paymentReference: created.id,
+        billReference: inquiry.billReference,
+        amount: payment.billAmount.toFixedString(),
+      });
+    } catch (error) {
+      outcome = {
+        status: "UNKNOWN" as const,
+        message: error instanceof Error ? error.message : "Biller request outcome is unknown",
+      };
+    }
 
     if (outcome.status === "CONFIRMED") {
       payment.transition(
@@ -257,6 +302,21 @@ export class PaymentServiceImpl implements PaymentService {
         created.id,
         completed,
       );
+      await this.publishEvent(PAYMENT_EVENT_TYPES.COMPLETED, created.id, {
+        paymentId: created.id,
+        customerId: payment.customerId,
+        agentId: payment.agentId,
+        billerId: service.billerId,
+        billerCode: payment.billerCode,
+        serviceId: payment.serviceId,
+        billReference: inquiry.billReference,
+        billAmount: payment.billAmount.toFixedString(),
+        feeAmount: payment.feeAmount.toFixedString(),
+        totalAmount: payment.totalAmount.toFixedString(),
+        commissionAmount,
+        billerTransactionRef: outcome.billerReference,
+        completedAt: new Date().toISOString(),
+      });
       return this.toDto(completed, 200);
     }
 
@@ -285,7 +345,7 @@ export class PaymentServiceImpl implements PaymentService {
         outcome.message,
         "SYSTEM",
         outcome.billerReference,
-        outcome.reasonCode,
+        outcome.message,
       );
       await this.payments.transitionPayment(
         created.id,
@@ -300,6 +360,19 @@ export class PaymentServiceImpl implements PaymentService {
         created.id,
         refunded,
       );
+      await this.publishEvent(PAYMENT_EVENT_TYPES.FAILED, created.id, {
+        paymentId: created.id,
+        customerId: payment.customerId,
+        billerId: service.billerId,
+        billerCode: payment.billerCode,
+        serviceId: payment.serviceId,
+        billAmount: payment.billAmount.toFixedString(),
+        feeAmount: payment.feeAmount.toFixedString(),
+        totalAmount: payment.totalAmount.toFixedString(),
+        errorCode: outcome.reasonCode,
+        failureReason: outcome.message,
+        failedAt: new Date().toISOString(),
+      });
       return this.toDto(refunded, 422);
     }
 
@@ -316,7 +389,16 @@ export class PaymentServiceImpl implements PaymentService {
       outcome.billerReference,
     );
     const unknown = await this.requirePayment(created.id);
-    await this.payments.scheduleUnknownRetries(created.id);
+    await this.payments.scheduleUnknownRetries(created.id, new Date());
+    await this.publishEvent(PAYMENT_EVENT_TYPES.UNKNOWN, created.id, {
+      paymentId: created.id,
+      customerId: payment.customerId,
+      billerCode: payment.billerCode,
+      serviceId: payment.serviceId,
+      totalAmount: payment.totalAmount.toFixedString(),
+      timeoutSeconds: 10,
+      markedUnknownAt: new Date().toISOString(),
+    });
     await this.storeCompletedIdempotency(
       command.customerId,
       idempotencyKey,
@@ -347,19 +429,18 @@ export class PaymentServiceImpl implements PaymentService {
 
     if (outcome === "CONFIRMED") {
       const account = await this.wallet.findAccount(record.customerId);
+      if (!account.walletId) {
+        throw new NotFoundError("Customer wallet not found", "WALLET_NOT_FOUND");
+      }
       await this.wallet.capture(
         {
-          walletId: account.walletId!,
+          walletId: account.walletId,
           totalAmount: record.totalAmount,
           billAmount: record.billAmount,
           feeAmount: record.feeAmount,
           paymentId,
         },
-        {
-          actorId: "SYSTEM",
-          actorRole: "SUPPORT",
-          reason: "Unknown payment later confirmed",
-        },
+        { actorId: "SYSTEM", actorRole: "SUPPORT", reason: "Biller later confirmed payment" },
       );
       await this.payments.transitionPayment(
         paymentId,
@@ -369,20 +450,14 @@ export class PaymentServiceImpl implements PaymentService {
         billerReference,
       );
     } else {
-      await this.payments.transitionPayment(
-        paymentId,
-        PaymentState.FAILED,
-        reason ?? "Unknown payment later refused",
-        "SYSTEM",
-        billerReference,
-        reason,
-      );
-      const failed = await this.requirePayment(paymentId);
-      const account = await this.wallet.findAccount(failed.customerId);
+      const account = await this.wallet.findAccount(record.customerId);
+      if (!account.walletId) {
+        throw new NotFoundError("Customer wallet not found", "WALLET_NOT_FOUND");
+      }
       await this.wallet.release(
         {
-          walletId: account.walletId!,
-          amount: failed.totalAmount,
+          walletId: account.walletId,
+          amount: record.totalAmount,
           paymentId,
           reason: reason ?? "Unknown payment later refused",
         },
@@ -394,13 +469,179 @@ export class PaymentServiceImpl implements PaymentService {
       );
       await this.payments.transitionPayment(
         paymentId,
+        PaymentState.FAILED,
+        reason ?? "Unknown payment later refused",
+        "SYSTEM",
+        billerReference,
+        reason,
+      );
+      await this.payments.transitionPayment(
+        paymentId,
         PaymentState.REFUNDED,
         "Held funds released after definitive failure",
         "SYSTEM",
       );
     }
+    await this.payments.exhaustPendingRetries(paymentId);
+    const resolved = await this.requirePayment(paymentId);
+    await this.publishResolvedEvent(resolved, outcome, reason, billerReference);
+    return this.toDto(resolved);
+  }
 
-    return this.toDto(await this.requirePayment(paymentId));
+  async handleBillerCallback(callback: BillerCallbackReceivedEventPayload): Promise<PaymentDto> {
+    if (!callback.callbackId.trim()) {
+      throw new ValidationError("Callback ID is required", "BILLER_CALLBACK_ID_REQUIRED");
+    }
+    const paymentId = callback.paymentId ?? callback.paymentReference;
+    if (callback.paymentId && callback.paymentId !== callback.paymentReference) {
+      throw new ValidationError("Callback payment identifiers do not match", "BILLER_CALLBACK_MISMATCH");
+    }
+    const record = await this.requirePayment(paymentId);
+    if (record.billerCode !== callback.billerCode) {
+      throw new ValidationError("Callback biller does not match payment", "BILLER_CALLBACK_MISMATCH");
+    }
+    const hash = this.hashPayload({
+      billerCode: callback.billerCode,
+      paymentId: callback.paymentId,
+      paymentReference: callback.paymentReference,
+      billerTransactionRef: callback.billerTransactionRef,
+      status: callback.status,
+      errorCode: callback.errorCode,
+      reason: callback.reason,
+    });
+    const key = `callback:${callback.callbackId}`;
+    const acquired = await this.payments.acquireIdempotency(record.customerId, key, hash);
+    if (acquired.kind === "CONFLICT") {
+      throw new ConflictError("Callback ID was reused with different content", "BILLER_CALLBACK_CONFLICT");
+    }
+    if (acquired.kind === "REPLAY" || acquired.kind === "PROCESSING") {
+      return this.toDto(await this.requirePayment(paymentId));
+    }
+
+    try {
+      let result: PaymentDto;
+      if (record.state === PaymentState.UNKNOWN) {
+        result = await this.resolveUnknown(
+          paymentId,
+          callback.status === "SUCCESS" ? "CONFIRMED" : "REFUSED",
+          callback.billerTransactionRef,
+          callback.reason ?? callback.errorCode,
+        );
+      } else if (record.state === PaymentState.SENT_TO_BILLER) {
+        // Reuse the same resolution path only after recording the state the resolver accepts.
+        await this.payments.transitionPayment(
+          paymentId,
+          PaymentState.UNKNOWN,
+          "Asynchronous biller callback received",
+          "SYSTEM",
+        );
+        await this.payments.scheduleUnknownRetries(paymentId, new Date());
+        result = await this.resolveUnknown(
+          paymentId,
+          callback.status === "SUCCESS" ? "CONFIRMED" : "REFUSED",
+          callback.billerTransactionRef,
+          callback.reason ?? callback.errorCode,
+        );
+      } else {
+        result = this.toDto(record);
+      }
+      await this.payments.storeIdempotencyResponse(
+        record.customerId,
+        key,
+        paymentId,
+        "COMPLETED",
+        result,
+      );
+      return result;
+    } catch (error) {
+      await this.payments.releaseProcessingIdempotency(record.customerId, key);
+      throw error;
+    }
+  }
+
+  async processDueRetries(now = new Date(), limit = 100): Promise<number> {
+    const due = await this.payments.listDueUnknownRetries(now, limit);
+    for (const attempt of due) {
+      const payment = await this.requirePayment(attempt.paymentId);
+      try {
+        const outcome = await this.biller.queryStatus(payment.billerCode, payment.id);
+        if (outcome.status === "CONFIRMED") {
+          await this.resolveUnknown(payment.id, "CONFIRMED", outcome.billerReference);
+          await this.payments.completeRetryAttempt(attempt.id, "SUCCEEDED");
+        } else if (outcome.status === "REFUSED") {
+          await this.resolveUnknown(payment.id, "REFUSED", outcome.billerReference, outcome.message);
+          await this.payments.completeRetryAttempt(attempt.id, "SUCCEEDED");
+        } else {
+          await this.payments.completeRetryAttempt(
+            attempt.id,
+            attempt.attemptNo === 3 ? "EXHAUSTED" : "FAILED",
+            outcome.message,
+          );
+        }
+      } catch (error) {
+        await this.payments.completeRetryAttempt(
+          attempt.id,
+          attempt.attemptNo === 3 ? "EXHAUSTED" : "FAILED",
+          error instanceof Error ? error.message : "Retry query failed",
+        );
+      }
+    }
+    return due.length;
+  }
+
+  private async publishResolvedEvent(
+    payment: PaymentRecordDto,
+    outcome: "CONFIRMED" | "REFUSED",
+    reason?: string,
+    billerReference?: string,
+  ): Promise<void> {
+    const service = await this.catalog.getServiceConfig(payment.serviceId);
+    if (outcome === "CONFIRMED") {
+      await this.publishEvent(PAYMENT_EVENT_TYPES.COMPLETED, payment.id, {
+        paymentId: payment.id,
+        customerId: payment.customerId,
+        agentId: payment.agentId,
+        billerId: service.billerId,
+        billerCode: payment.billerCode,
+        serviceId: payment.serviceId,
+        billReference: payment.billReference ?? "",
+        billAmount: payment.billAmount,
+        feeAmount: payment.feeAmount,
+        totalAmount: payment.totalAmount,
+        billerTransactionRef: billerReference,
+        completedAt: new Date().toISOString(),
+      });
+    } else {
+      await this.publishEvent(PAYMENT_EVENT_TYPES.FAILED, payment.id, {
+        paymentId: payment.id,
+        customerId: payment.customerId,
+        billerId: service.billerId,
+        billerCode: payment.billerCode,
+        serviceId: payment.serviceId,
+        billAmount: payment.billAmount,
+        feeAmount: payment.feeAmount,
+        totalAmount: payment.totalAmount,
+        failureReason: reason ?? "Biller refused payment",
+        failedAt: new Date().toISOString(),
+      });
+    }
+  }
+
+  private async publishEvent(
+    eventType: string,
+    paymentId: string,
+    payload: unknown,
+  ): Promise<void> {
+    const occurredAt = new Date().toISOString();
+    await this.eventPublisher.publish({
+      eventId: randomUUID(),
+      eventType,
+      occurredAt,
+      correlationId: paymentId,
+      aggregateId: paymentId,
+      aggregateType: "Payment",
+      payload,
+    } as PayLinkDomainEvent);
   }
 
   async handleBillerCallback(

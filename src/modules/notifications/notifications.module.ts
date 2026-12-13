@@ -1,32 +1,25 @@
 import { Module } from "@nestjs/common";
+import { DatabaseModule } from "../../infrastructure/database/database.module";
 import {
-  NOTIFICATION_PROVIDER,
+  NOTIFICATION_DELIVERY_PORT,
   NOTIFICATION_REPOSITORY,
   NOTIFICATION_SERVICE,
-  NotificationServiceImpl,
-} from "./application";
-import {
-  ConsoleNotificationProvider,
-  PrismaNotificationRepository,
-} from "./infrastructure";
+} from "./application/notification.port";
+import { NotificationServiceImpl } from "./application/notification.service";
+import { NotificationWorker } from "./application/notification.worker";
+import { ConsoleNotificationDelivery } from "./infrastructure/console-notification-delivery";
+import { PrismaNotificationRepository } from "./infrastructure/prisma-notification.repository";
 
 @Module({
+  imports: [DatabaseModule],
   providers: [
     PrismaNotificationRepository,
-    {
-      provide: NOTIFICATION_REPOSITORY,
-      useExisting: PrismaNotificationRepository,
-    },
-    ConsoleNotificationProvider,
-    {
-      provide: NOTIFICATION_PROVIDER,
-      useExisting: ConsoleNotificationProvider,
-    },
+    { provide: NOTIFICATION_REPOSITORY, useExisting: PrismaNotificationRepository },
+    ConsoleNotificationDelivery,
+    { provide: NOTIFICATION_DELIVERY_PORT, useExisting: ConsoleNotificationDelivery },
     NotificationServiceImpl,
-    {
-      provide: NOTIFICATION_SERVICE,
-      useExisting: NotificationServiceImpl,
-    },
+    { provide: NOTIFICATION_SERVICE, useExisting: NotificationServiceImpl },
+    NotificationWorker,
   ],
   exports: [NOTIFICATION_SERVICE],
 })

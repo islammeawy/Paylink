@@ -50,4 +50,5 @@ export interface PaymentService {
   ): Promise<PaymentDto | null>;
   getUnknownRetryDelays(): Promise<number[]>;
   setUnknownRetryDelays(delays: number[], actorId: string): Promise<number[]>;
+  processDueRetries(now?: Date, limit?: number): Promise<number>;
 }

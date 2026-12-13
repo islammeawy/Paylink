@@ -22,7 +22,7 @@ jobs:
           POSTGRES_USER: paylink
           POSTGRES_PASSWORD: paylink
         ports:
-          - 5432:5432
+          - 5433:5432
         options: >-
           --health-cmd "pg_isready -U paylink -d paylink"
           --health-interval 5s
@@ -31,11 +31,11 @@ jobs:
 
     env:
       DB_HOST: localhost
-      DB_PORT: 5432
+      DB_PORT: 5433
       DB_NAME: paylink
       DB_USER: paylink
       DB_PASSWORD: paylink
-      DATABASE_URL: postgresql://paylink:paylink@localhost:5432/paylink?schema=public
+      DATABASE_URL: postgresql://paylink:paylink@localhost:5433/paylink?schema=public
       RUN_DB_INTEGRATION: "true"
 
     steps:
@@ -75,7 +75,10 @@ jobs:
       - name: Build application
         run: npm run build
 
-      - name: Build application Docker image
+      - name: Validate Docker Compose configuration
+        run: docker compose config --quiet
+
+      - name: Build API Docker image
         run: docker build -t paylink-api:${{ github.sha }} .
 
       - name: Build mock-biller Docker image
@@ -95,7 +98,7 @@ jobs:
           docker compose logs app
           exit 1
 
-      - name: Show stack status
+      - name: Show Compose stack status
         if: always()
         run: docker compose ps
 

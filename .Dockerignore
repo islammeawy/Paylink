@@ -4,6 +4,6 @@ npm-debug.log
 .github
 tests
 coverage
-.env
+.env*
 dist
 README.md

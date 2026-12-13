@@ -1,2 +1,2 @@
-export { ConsoleNotificationProvider } from "./console-notification-provider";
+export { ConsoleNotificationDelivery } from "./console-notification-delivery";
 export { PrismaNotificationRepository } from "./prisma-notification.repository";

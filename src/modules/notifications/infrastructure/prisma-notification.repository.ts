@@ -1,156 +1,153 @@
-import { randomUUID } from "node:crypto";
 import { Injectable } from "@nestjs/common";
-import { Prisma } from "@prisma/client";
+import { Prisma, type NotificationChannel } from "@prisma/client";
 import { PrismaService } from "../../../infrastructure/database/prisma.service";
+import { PAYMENT_EVENT_TYPES } from "../../../shared/events";
 import type {
-  NotificationLogDto,
-  NotificationChannel,
+  NotificationLogInput,
+  NotificationLogRecord,
   NotificationRepositoryPort,
-} from "../application";
+  PaymentOutboxRecord,
+} from "../application/notification.port";
 
 @Injectable()
 export class PrismaNotificationRepository implements NotificationRepositoryPort {
   constructor(private readonly prisma: PrismaService) {}
 
-  async create(notification: {
-    paymentId?: string;
-    channel: NotificationChannel;
-    recipient: string;
-    template: string;
-    payload: Record<string, unknown>;
-  }): Promise<NotificationLogDto> {
-    if (notification.paymentId) {
-      const duplicate = await this.prisma.notificationLog.findFirst({
-        where: {
-          paymentId: notification.paymentId,
-          channel: notification.channel,
-          template: notification.template,
-          status: { in: ["PENDING", "FAILED", "SENT"] },
-        },
-      });
-      if (duplicate) {
-        return this.toDto(duplicate);
-      }
-    }
-    const row = await this.prisma.notificationLog.create({
-      data: {
-        id: randomUUID(),
-        paymentId: notification.paymentId,
-        channel: notification.channel,
-        recipient: notification.recipient,
-        template: notification.template,
-        payload: this.toJson(notification.payload),
-        status: "PENDING",
-        attempts: 0,
-      },
-    });
-    return this.toDto(row);
-  }
-
-  async findPending(limit: number): Promise<NotificationLogDto[]> {
-    const rows = await this.prisma.notificationLog.findMany({
-      where: { status: { in: ["PENDING", "FAILED"] } },
-      orderBy: { createdAt: "asc" },
-      take: limit,
-    });
-    return rows.map((row) => this.toDto(row));
-  }
-
-  async markSent(id: string): Promise<void> {
-    await this.prisma.notificationLog.update({
-      where: { id },
-      data: { status: "SENT", lastError: null },
-    });
-  }
-
-  async markFailure(
-    id: string,
-    attempts: number,
-    lastError: string,
-    undelivered: boolean,
-  ): Promise<void> {
-    await this.prisma.notificationLog.update({
-      where: { id },
-      data: {
-        attempts,
-        lastError,
-        status: undelivered ? "UNDELIVERED" : "FAILED",
-      },
-    });
-  }
-
-  async findOutboxEvent(id: string): Promise<{ id: string; payload: unknown } | null> {
-    const event = await this.prisma.outboxEvent.findUnique({ where: { id } });
-    return event ? { id: event.id, payload: event.payload } : null;
-  }
-
-  async consumeOutbox(limit: number): Promise<Array<{
-    id: string;
-    eventType: string;
-    aggregateId: string;
-    payload: unknown;
-  }>> {
-    const events = await this.prisma.outboxEvent.findMany({
+  async listPendingPaymentEvents(limit: number): Promise<PaymentOutboxRecord[]> {
+    return this.prisma.outboxEvent.findMany({
       where: {
         status: "PENDING",
-        availableAt: { lte: new Date() },
+        aggregateType: "Payment",
         eventType: {
-          in: ["PaymentCompleted", "PaymentFailed", "PaymentRefunded", "PaymentUnknown"],
+          in: [
+            PAYMENT_EVENT_TYPES.COMPLETED,
+            PAYMENT_EVENT_TYPES.FAILED,
+            PAYMENT_EVENT_TYPES.REJECTED,
+          ],
         },
       },
-      orderBy: { createdAt: "asc" },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       take: limit,
+      select: { id: true, aggregateId: true, eventType: true, payload: true, createdAt: true },
     });
-
-    for (const event of events) {
-      await this.prisma.outboxEvent.update({
-        where: { id: event.id },
-        data: { attempts: { increment: 1 } },
-      });
-    }
-    return events.map((event) => ({
-      id: event.id,
-      eventType: event.eventType,
-      aggregateId: event.aggregateId,
-      payload: event.payload,
-    }));
   }
 
-  async markOutboxPublished(id: string): Promise<void> {
-    await this.prisma.outboxEvent.update({
-      where: { id },
+  async markPaymentEventPublished(eventId: string): Promise<void> {
+    await this.prisma.outboxEvent.updateMany({
+      where: { id: eventId, status: "PENDING" },
       data: { status: "PUBLISHED", publishedAt: new Date() },
     });
   }
 
-  private toDto(row: {
-    id: string;
-    paymentId: string | null;
-    channel: "SMS" | "PUSH" | "EMAIL";
-    recipient: string;
-    template: string;
-    status: "PENDING" | "SENT" | "FAILED" | "UNDELIVERED";
-    attempts: number;
-    lastError: string | null;
-    payload: Prisma.JsonValue;
-  }): NotificationLogDto {
-    return {
-      id: row.id,
-      paymentId: row.paymentId ?? undefined,
-      channel: row.channel,
-      recipient: row.recipient,
-      template: row.template,
-      status: row.status,
-      attempts: row.attempts,
-      lastError: row.lastError ?? undefined,
-      payload:
-        row.payload && typeof row.payload === "object"
-          ? row.payload as Record<string, unknown>
-          : {},
-    };
+  async prepareNotification(input: NotificationLogInput): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.notificationLog.findUnique({
+        where: { id: input.notificationId },
+      });
+      const payload = {
+        ...input.variables,
+        eventId: input.eventId,
+        eventOccurredAt: input.eventOccurredAt,
+      };
+      if (existing) {
+        const previous = existing.payload as unknown as Record<string, unknown>;
+        const previousTime = typeof previous.eventOccurredAt === "string"
+          ? Date.parse(previous.eventOccurredAt)
+          : 0;
+        if (previousTime >= Date.parse(input.eventOccurredAt)) return false;
+        await tx.notificationLog.update({
+          where: { id: input.notificationId },
+          data: {
+            template: input.template,
+            recipient: input.recipient,
+            payload: payload as Prisma.InputJsonValue,
+            status: "PENDING",
+            attempts: 0,
+            lastError: null,
+          },
+        });
+        return true;
+      }
+      await tx.notificationLog.create({
+        data: {
+          id: input.notificationId,
+          paymentId: input.paymentId,
+          channel: input.channel as NotificationChannel,
+          recipient: input.recipient,
+          template: input.template,
+          payload: payload as Prisma.InputJsonValue,
+          status: "PENDING",
+          attempts: 0,
+        },
+      });
+      return true;
+    });
   }
 
-  private toJson(value: unknown): Prisma.InputJsonValue {
-    return JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
+  async claimDueNotifications(
+    now: Date,
+    retryDelayMs: number,
+    limit: number,
+  ): Promise<NotificationLogRecord[]> {
+    const retryBefore = new Date(now.getTime() - retryDelayMs);
+    const due = await this.prisma.notificationLog.findMany({
+      where: {
+        OR: [
+          { status: "PENDING", attempts: 0, updatedAt: { lte: now } },
+          { status: "PENDING", attempts: { gt: 0, lt: 3 }, updatedAt: { lte: retryBefore } },
+          { status: "FAILED", attempts: { lt: 3 }, updatedAt: { lte: retryBefore } },
+        ],
+      },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      take: limit,
+    });
+    const claimed: NotificationLogRecord[] = [];
+    for (const row of due) {
+      const update = await this.prisma.notificationLog.updateMany({
+        where: { id: row.id, status: row.status, attempts: row.attempts, updatedAt: row.updatedAt },
+        data: { attempts: { increment: 1 } },
+      });
+      if (update.count !== 1) continue;
+      const payload = row.payload as unknown as Record<string, unknown>;
+      const variables = Object.fromEntries(
+        Object.entries(payload).filter(([key, value]) =>
+          !["eventId", "eventOccurredAt"].includes(key) && typeof value === "string",
+        ),
+      ) as Record<string, string>;
+      claimed.push({
+        notificationId: row.id,
+        paymentId: row.paymentId ?? "",
+        channel: row.channel,
+        recipient: row.recipient,
+        template: row.template as NotificationLogRecord["template"],
+        variables,
+        attempts: row.attempts + 1,
+        status: row.status,
+        lastError: row.lastError ?? undefined,
+      });
+    }
+    await this.prisma.notificationLog.updateMany({
+      where: {
+        status: "PENDING",
+        attempts: { gte: 3 },
+        updatedAt: { lte: retryBefore },
+      },
+      data: {
+        status: "UNDELIVERED",
+        lastError: "Delivery worker did not record the result of the third attempt",
+      },
+    });
+    return claimed;
+  }
+
+  async finishNotification(
+    notificationId: string,
+    status: "SENT" | "FAILED" | "UNDELIVERED",
+    error?: string,
+  ): Promise<void> {
+    await this.prisma.notificationLog.update({
+      where: { id: notificationId },
+      data: { status, lastError: error ?? null },
+    });
   }
 }

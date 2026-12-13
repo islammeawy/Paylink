@@ -1,6 +1,7 @@
 import { ValidationError } from "../../../shared/errors";
 import { Money } from "../../../shared/money";
 import { PaymentState, PaymentStateMachine } from "./payment-state";
+import type { PaymentStateHandler } from "./payment-state.pattern";
 
 export interface PaymentProps {
   id: string;
@@ -37,7 +38,7 @@ export class Payment {
   readonly billAmount: Money;
   readonly feeAmount: Money;
   readonly totalAmount: Money;
-  private currentState: PaymentState;
+  private stateHandler: PaymentStateHandler;
   billerReference?: string;
   failureReason?: string;
   private readonly transitions: PaymentStateHistoryEntry[] = [];
@@ -53,7 +54,7 @@ export class Payment {
     this.billAmount = Money.of(props.billAmount);
     this.feeAmount = Money.of(props.feeAmount);
     this.totalAmount = Money.of(props.totalAmount);
-    this.currentState = props.state;
+    this.stateHandler = PaymentStateMachine.getHandler(props.state);
     this.billerReference = props.billerReference;
     this.failureReason = props.failureReason;
 
@@ -66,11 +67,23 @@ export class Payment {
   }
 
   get state(): PaymentState {
-    return this.currentState;
+    return this.stateHandler.state;
+  }
+
+  get isTerminal(): boolean {
+    return this.stateHandler.isTerminal;
   }
 
   get history(): readonly PaymentStateHistoryEntry[] {
-    return this.transitions;
+    return Object.freeze([...this.transitions]);
+  }
+
+  allowedNextStates(): readonly PaymentState[] {
+    return this.stateHandler.allowedNextStates();
+  }
+
+  canTransitionTo(nextState: PaymentState): boolean {
+    return this.stateHandler.canTransitionTo(nextState);
   }
 
   transition(
@@ -78,17 +91,27 @@ export class Payment {
     cause: string,
     actorId: string,
   ): void {
-    PaymentStateMachine.requireTransition(this.currentState, nextState);
+    const targetState = this.stateHandler.transitionTo(nextState);
     if (!cause.trim()) {
-      throw new ValidationError("Transition cause is required", "TRANSITION_CAUSE_REQUIRED");
+      throw new ValidationError(
+        "Transition cause is required",
+        "TRANSITION_CAUSE_REQUIRED",
+      );
     }
+    if (!actorId.trim()) {
+      throw new ValidationError(
+        "Transition actorId is required",
+        "TRANSITION_ACTOR_REQUIRED",
+      );
+    }
+
     this.transitions.push({
-      fromState: this.currentState,
-      toState: nextState,
-      cause,
-      actorId,
+      fromState: this.stateHandler.state,
+      toState: targetState,
+      cause: cause.trim(),
+      actorId: actorId.trim(),
       createdAt: new Date(),
     });
-    this.currentState = nextState;
+    this.stateHandler = PaymentStateMachine.getHandler(targetState);
   }
 }

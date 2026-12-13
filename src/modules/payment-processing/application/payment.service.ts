@@ -164,6 +164,7 @@ export class PaymentServiceImpl implements PaymentService {
         feeAmount: payment.feeAmount.toFixedString(),
         totalAmount: payment.totalAmount.toFixedString(),
         state: PaymentState.REJECTED,
+        failureReason: fraud.message ?? fraud.reasonCode ?? "Fraud check rejected payment",
       });
       await this.storeRejectedIdempotency(
         command.customerId,
@@ -344,7 +345,7 @@ export class PaymentServiceImpl implements PaymentService {
         outcome.message,
         "SYSTEM",
         outcome.billerReference,
-        outcome.reasonCode,
+        outcome.message,
       );
       await this.payments.transitionPayment(
         created.id,

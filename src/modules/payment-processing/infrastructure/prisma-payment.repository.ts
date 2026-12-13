@@ -4,6 +4,7 @@ import { Prisma } from "@prisma/client";
 import { PrismaService } from "../../../infrastructure/database/prisma.service";
 import { ConflictError, NotFoundError, ValidationError } from "../../../shared/errors";
 import { PaymentState } from "../domain";
+import { PAYMENT_EVENT_TYPES } from "../../../shared/events";
 import type {
   CreatePaymentRecord,
   IdempotencyAcquireResult,
@@ -165,34 +166,58 @@ export class PrismaPaymentRepository implements PaymentRepositoryPort {
 
   async createPayment(record: CreatePaymentRecord): Promise<{ id: string }> {
     const id = randomUUID();
-    await this.prisma.payment.create({
-      data: {
-        id,
-        inquiryId: record.inquiryId,
-        customerId: record.customerId,
-        agentId: record.agentId,
-        idempotencyKey: record.idempotencyKey,
-        billerCode: record.billerCode,
-        serviceId: record.serviceId,
-        billAmount: new Prisma.Decimal(record.billAmount),
-        feeAmount: new Prisma.Decimal(record.feeAmount),
-        totalAmount: new Prisma.Decimal(record.totalAmount),
-        state: record.state,
-      },
-    });
-
-    await this.prisma.paymentStateHistory.create({
-      data: {
-        id: randomUUID(),
-        paymentId: id,
-        fromState: PaymentState.INITIATED,
-        toState: record.state,
-        cause:
-          record.state === PaymentState.REJECTED
-            ? "Pre-payment fraud or limit check rejected the payment"
+    const initialCause = record.failureReason ?? "Payment initiated";
+    await this.prisma.$transaction(async (tx) => {
+      await tx.payment.create({
+        data: {
+          id,
+          inquiryId: record.inquiryId,
+          customerId: record.customerId,
+          agentId: record.agentId,
+          idempotencyKey: record.idempotencyKey,
+          billerCode: record.billerCode,
+          serviceId: record.serviceId,
+          billAmount: new Prisma.Decimal(record.billAmount),
+          feeAmount: new Prisma.Decimal(record.feeAmount),
+          totalAmount: new Prisma.Decimal(record.totalAmount),
+          state: record.state,
+          failureReason: record.failureReason,
+        },
+      });
+      await tx.paymentStateHistory.create({
+        data: {
+          id: randomUUID(),
+          paymentId: id,
+          fromState: PaymentState.INITIATED,
+          toState: record.state,
+          cause: record.state === PaymentState.REJECTED
+            ? initialCause
             : "Payment initiated",
-        actorId: record.customerId,
-      },
+          actorId: record.customerId,
+        },
+      });
+      await tx.outboxEvent.create({
+        data: {
+          id: randomUUID(),
+          aggregateType: "Payment",
+          aggregateId: id,
+          eventType: record.state === PaymentState.REJECTED
+            ? PAYMENT_EVENT_TYPES.REJECTED
+            : PAYMENT_EVENT_TYPES.INITIATED,
+          payload: this.toJson({
+            paymentId: id,
+            customerId: record.customerId,
+            billerCode: record.billerCode,
+            serviceId: record.serviceId,
+            billAmount: record.billAmount,
+            feeAmount: record.feeAmount,
+            totalAmount: record.totalAmount,
+            reason: record.failureReason,
+            fromState: null,
+            toState: record.state,
+          }),
+        },
+      });
     });
 
     return { id };
@@ -235,13 +260,20 @@ export class PrismaPaymentRepository implements PaymentRepositoryPort {
           id: randomUUID(),
           aggregateType: "Payment",
           aggregateId: paymentId,
-          eventType: `Payment${this.toPascalCase(nextState)}`,
+          eventType: this.paymentEventType(nextState),
           payload: this.toJson({
             paymentId,
+            customerId: payment.customerId,
+            billerCode: payment.billerCode,
+            serviceId: payment.serviceId,
+            billAmount: payment.billAmount.toString(),
+            feeAmount: payment.feeAmount.toString(),
+            totalAmount: payment.totalAmount.toString(),
             fromState: payment.state,
             toState: nextState,
             billerReference: billerReference ?? payment.billerReference,
-            failureReason: failureReason ?? payment.failureReason,
+            failureReason: payment.failureReason ?? failureReason ?? cause,
+            reason: payment.failureReason ?? failureReason ?? cause,
           }),
         },
       });
@@ -357,11 +389,16 @@ export class PrismaPaymentRepository implements PaymentRepositoryPort {
     return JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
   }
 
-  private toPascalCase(value: string): string {
-    return value
-      .toLowerCase()
-      .split("_")
-      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-      .join("");
+  private paymentEventType(state: PaymentState): string {
+    switch (state) {
+      case PaymentState.COMPLETED: return PAYMENT_EVENT_TYPES.COMPLETED;
+      case PaymentState.FAILED: return PAYMENT_EVENT_TYPES.FAILED;
+      case PaymentState.UNKNOWN: return PAYMENT_EVENT_TYPES.UNKNOWN;
+      case PaymentState.REFUNDED: return PAYMENT_EVENT_TYPES.REFUNDED;
+      case PaymentState.REJECTED: return PAYMENT_EVENT_TYPES.REJECTED;
+      case PaymentState.FUNDS_HELD: return PAYMENT_EVENT_TYPES.FUNDS_HELD;
+      case PaymentState.SENT_TO_BILLER: return PAYMENT_EVENT_TYPES.SENT_TO_BILLER;
+      case PaymentState.INITIATED: return PAYMENT_EVENT_TYPES.INITIATED;
+    }
   }
 }

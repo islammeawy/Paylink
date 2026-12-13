@@ -31,6 +31,7 @@ export interface CreatePaymentRecord {
   feeAmount: string;
   totalAmount: string;
   state: PaymentState;
+  failureReason?: string;
 }
 
 export interface PaymentRepositoryPort {

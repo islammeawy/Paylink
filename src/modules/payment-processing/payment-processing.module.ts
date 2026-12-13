@@ -5,6 +5,7 @@ import { BillerCatalogModule } from "../biller-catalog/biller-catalog.module";
 import { BillerIntegrationModule } from "../biller-integration/biller-integration.module";
 import { FeesCommissionsModule } from "../fees-commissions/fees-commissions.module";
 import { FraudChecksModule } from "../fraud-checks/fraud-checks.module";
+import { NotificationsModule } from "../notifications/notifications.module";
 import {
   PAYMENT_EVENT_PUBLISHER_PORT,
   PAYMENT_REPOSITORY,
@@ -25,6 +26,7 @@ import {
     FeesCommissionsModule,
     FraudChecksModule,
     BillerIntegrationModule,
+    NotificationsModule,
   ],
   providers: [
     PrismaPaymentRepository,

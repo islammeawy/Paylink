@@ -164,6 +164,33 @@ export class PrismaPaymentRepository implements PaymentRepositoryPort {
     });
   }
 
+  async getDailyUsedAmount(customerId: string, at = new Date()): Promise<string> {
+    const dayStart = new Date(
+      Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate()),
+    );
+    const nextDayStart = new Date(dayStart);
+    nextDayStart.setUTCDate(nextDayStart.getUTCDate() + 1);
+
+    const usage = await this.prisma.payment.aggregate({
+      where: {
+        customerId,
+        createdAt: { gte: dayStart, lt: nextDayStart },
+        state: {
+          in: [
+            PaymentState.INITIATED,
+            PaymentState.FUNDS_HELD,
+            PaymentState.SENT_TO_BILLER,
+            PaymentState.UNKNOWN,
+            PaymentState.COMPLETED,
+          ],
+        },
+      },
+      _sum: { billAmount: true },
+    });
+
+    return usage._sum.billAmount?.toString() ?? "0.00";
+  }
+
   async createPayment(record: CreatePaymentRecord): Promise<{ id: string }> {
     const id = randomUUID();
     const initialCause = record.failureReason ?? "Payment initiated";

@@ -95,12 +95,15 @@ export class PaymentServiceImpl implements PaymentService {
       billAmount: inquiry.billAmount,
     });
     const account = await this.wallet.findAccount(command.customerId);
+    const dailyUsedAmount = await this.payments.getDailyUsedAmount(
+      command.customerId,
+    );
 
     const fraud = await this.fraud.evaluate({
       customerId: command.customerId,
       userTier: account.tier,
-      billAmount: fee.totalAmount,
-      dailyUsedAmount: "0",
+      billAmount: fee.billAmount,
+      dailyUsedAmount,
     });
 
     // Perform read-only validation first, so rejected requests never leave an orphaned

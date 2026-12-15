@@ -35,6 +35,7 @@ export class PaymentController {
   }
 
   @Post(":paymentId/resolve")
+  @UseGuards(AdminRoleGuard)
   resolve(
     @Param("paymentId") paymentId: string,
     @Body() body: {

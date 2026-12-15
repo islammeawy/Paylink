@@ -49,6 +49,7 @@ export interface PaymentRepositoryPort {
   ): Promise<void>;
   releaseProcessingIdempotency(customerId: string, idempotencyKey: string): Promise<void>;
   lockBillInquiry(inquiryId: string, customerId: string): Promise<LockBillInquiryDto>;
+  getDailyUsedAmount(customerId: string, at?: Date): Promise<string>;
   createPayment(record: CreatePaymentRecord): Promise<{ id: string }>;
   transitionPayment(
     paymentId: string,

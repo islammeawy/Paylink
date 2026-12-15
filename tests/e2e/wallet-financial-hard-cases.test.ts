@@ -156,6 +156,7 @@ describe("Wallet financial hard-case HTTP flows", () => {
     });
     const response = await request(app.getHttpServer())
       .post("/api/v1/payments/payment-unknown/resolve")
+      .set("x-user-role", "ADMIN")
       .send({ outcome: "CONFIRMED" });
     expect(response.status).toBe(201);
   });
@@ -163,8 +164,19 @@ describe("Wallet financial hard-case HTTP flows", () => {
   it("hard case 3: biller refusal releases hold and creates refund outcome", async () => {
     const response = await request(app.getHttpServer())
       .post("/api/v1/payments/payment-refused/resolve")
+      .set("x-user-role", "ADMIN")
       .send({ outcome: "REFUSED", reason: "AquaCo refused" });
     expect(response.status).toBe(201);
+  });
+
+  it("requires an admin role to manually resolve an Unknown payment", async () => {
+    paymentService.resolveUnknown.mockClear();
+    const response = await request(app.getHttpServer())
+      .post("/api/v1/payments/payment-unknown/resolve")
+      .send({ outcome: "REFUSED" });
+
+    expect(response.status).toBe(403);
+    expect(paymentService.resolveUnknown).not.toHaveBeenCalled();
   });
 
   it("hard case 4: concurrent holds leave one success and one insufficient rejection", async () => {

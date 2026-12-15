@@ -158,6 +158,10 @@ class InMemoryPaymentRepository implements PaymentRepositoryPort {
     return INQUIRY;
   }
 
+  async getDailyUsedAmount(): Promise<string> {
+    return "0.00";
+  }
+
   async createPayment(record: CreatePaymentRecord): Promise<{ id: string }> {
     this.createPaymentCount += 1;
     const id = `payment-${++this.sequence}`;

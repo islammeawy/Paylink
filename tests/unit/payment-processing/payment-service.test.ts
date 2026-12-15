@@ -28,6 +28,7 @@ function setup(valid = true) {
   };
   const repository = {
     lockBillInquiry: jest.fn().mockResolvedValue(inquiry),
+    getDailyUsedAmount: jest.fn().mockResolvedValue("45.00"),
     acquireIdempotency: jest.fn().mockResolvedValue({
       kind: "REPLAY",
       requestHash: "hash",
@@ -59,7 +60,7 @@ function setup(valid = true) {
   const events = { publish: jest.fn(), publishAll: jest.fn() };
   return {
     service: new PaymentServiceImpl(repository as never, wallet as never, catalog as never, fees as never, fraud as never, biller as never, events as never),
-    repository, wallet, catalog, biller,
+    repository, wallet, catalog, biller, fraud,
   };
 }
 
@@ -88,5 +89,17 @@ describe("PaymentService Phase 2 guards", () => {
     expect(result.state).toBe(PaymentState.COMPLETED);
     expect(wallet.hold).not.toHaveBeenCalled();
     expect(biller.pay).not.toHaveBeenCalled();
+  });
+
+  it("passes today's bill-only usage to the fraud port", async () => {
+    const { service, repository, fraud } = setup();
+    await service.pay(command);
+
+    expect(repository.getDailyUsedAmount).toHaveBeenCalledWith("customer-1");
+    expect(fraud.evaluate).toHaveBeenCalledWith(expect.objectContaining({
+      customerId: "customer-1",
+      billAmount: "25.00",
+      dailyUsedAmount: "45.00",
+    }));
   });
 });

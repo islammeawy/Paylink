@@ -3,6 +3,46 @@ import { PrismaPaymentRepository } from "../../../src/modules/payment-processing
 import { PaymentState } from "../../../src/modules/payment-processing/domain";
 
 describe("PrismaPaymentRepository payment state history", () => {
+  it("sums bill amounts for completed and in-flight payments within the UTC day", async () => {
+    const aggregate = jest.fn().mockResolvedValue({
+      _sum: { billAmount: { toString: () => "150.5000" } },
+    });
+    const repository = new PrismaPaymentRepository({
+      payment: { aggregate },
+    } as never);
+    const at = new Date("2026-12-15T23:45:00.000Z");
+
+    await expect(repository.getDailyUsedAmount("customer-1", at)).resolves.toBe("150.5000");
+    expect(aggregate).toHaveBeenCalledWith({
+      where: {
+        customerId: "customer-1",
+        createdAt: {
+          gte: new Date("2026-12-15T00:00:00.000Z"),
+          lt: new Date("2026-12-16T00:00:00.000Z"),
+        },
+        state: {
+          in: [
+            PaymentState.INITIATED,
+            PaymentState.FUNDS_HELD,
+            PaymentState.SENT_TO_BILLER,
+            PaymentState.UNKNOWN,
+            PaymentState.COMPLETED,
+          ],
+        },
+      },
+      _sum: { billAmount: true },
+    });
+  });
+
+  it("returns zero when the customer has no qualifying payments today", async () => {
+    const aggregate = jest.fn().mockResolvedValue({ _sum: { billAmount: null } });
+    const repository = new PrismaPaymentRepository({
+      payment: { aggregate },
+    } as never);
+
+    await expect(repository.getDailyUsedAmount("customer-1")).resolves.toBe("0.00");
+  });
+
   it("records the initial payment state in history and the outbox", async () => {
     const paymentCreate = jest.fn();
     const historyCreate = jest.fn();

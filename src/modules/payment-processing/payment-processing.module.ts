@@ -1,5 +1,6 @@
 import { Module } from "@nestjs/common";
 import { DatabaseModule } from "../../infrastructure/database/database.module";
+import { MessagingModule } from "../../infrastructure/messaging";
 import { AccountsWalletModule } from "../accounts-wallet/accounts-wallet.module";
 import { BillerCatalogModule } from "../biller-catalog/biller-catalog.module";
 import { BillerIntegrationModule } from "../biller-integration/biller-integration.module";
@@ -15,14 +16,15 @@ import {
 } from "./application";
 import { PaymentController } from "./api/payment.controller";
 import {
+  BrokerPaymentEventPublisher,
   PrismaPaymentRepository,
-  StubPaymentEventPublisher,
 } from "./infrastructure";
 
 @Module({
   controllers: [PaymentController],
   imports: [
     DatabaseModule,
+    MessagingModule,
     AccountsWalletModule,
     BillerCatalogModule,
     FeesCommissionsModule,
@@ -36,10 +38,10 @@ import {
       provide: PAYMENT_REPOSITORY,
       useExisting: PrismaPaymentRepository,
     },
-    StubPaymentEventPublisher,
+    BrokerPaymentEventPublisher,
     {
       provide: PAYMENT_EVENT_PUBLISHER_PORT,
-      useExisting: StubPaymentEventPublisher,
+      useExisting: BrokerPaymentEventPublisher,
     },
     PaymentServiceImpl,
     PaymentRetryWorker,

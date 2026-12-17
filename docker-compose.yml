@@ -26,9 +26,12 @@ services:
       AQUACO_API_URL: http://aquaco:4002
       TOPUPNET_API_URL: http://topupnet:4003
       ELECTROCO_API_VERSION: V1
+      RABBITMQ_URL: amqp://paylink:paylink@rabbitmq:5672
 
     depends_on:
       db:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
       electroco:
         condition: service_started
@@ -117,6 +120,22 @@ services:
       - "4003:4003"
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://localhost:4003/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: paylink-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: paylink
+      RABBITMQ_DEFAULT_PASS: paylink
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5

@@ -1,4 +1,8 @@
-import { HttpBillerAdapter, type HttpBillerConfig } from "./http-biller-adapter";
+import {
+  BillerUnavailableError,
+  HttpBillerAdapter,
+  type HttpBillerConfig,
+} from "./http-biller-adapter";
 import type {
   BillerInquiryRequest,
   BillerPaymentRequest,
@@ -15,6 +19,9 @@ export class AquaCoAdapter extends HttpBillerAdapter {
       headers: { "content-type": "application/xml" },
       body: `<Inquiry><AccountNumber>${this.escapeXml(request.billReference)}</AccountNumber></Inquiry>`,
     });
+    if (response.status >= 500) {
+      throw new BillerUnavailableError(`Provider returned HTTP ${response.status}`);
+    }
     const xml = await response.text();
     const amount = this.xmlValue(xml, "DueAmount") ?? "0";
     const status = this.xmlValue(xml, "Status") ?? "DUE";
@@ -30,6 +37,9 @@ export class AquaCoAdapter extends HttpBillerAdapter {
         `<AccountNumber>${this.escapeXml(request.billReference)}</AccountNumber>` +
         `<Amount>${this.escapeXml(request.amount)}</Amount></Payment>`,
     });
+    if (response.status >= 500) {
+      throw new BillerUnavailableError(`Provider returned HTTP ${response.status}`);
+    }
     const xml = await response.text();
     if (response.status >= 400) {
       return {
@@ -56,6 +66,9 @@ export class AquaCoAdapter extends HttpBillerAdapter {
         `<Status><Biller>${this.escapeXml(billerCode)}</Biller>` +
         `<PaymentReference>${this.escapeXml(paymentReference)}</PaymentReference></Status>`,
     });
+    if (response.status >= 500) {
+      throw new BillerUnavailableError(`Provider returned HTTP ${response.status}`);
+    }
     const xml = await response.text();
     return {
       status: this.xmlValue(xml, "Status"),

@@ -105,3 +105,31 @@ jobs:
       - name: Stop Compose stack
         if: always()
         run: docker compose down -v
+
+  deploy-local:
+    needs: build-and-test
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: self-hosted
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+
+      - name: Deploy full Compose stack locally
+        run: docker compose up -d --build
+
+      - name: Run deployment health check
+        shell: bash
+        run: |
+          for i in $(seq 1 30); do
+            if curl --fail --silent http://localhost:3000/health >/dev/null; then
+              echo "Deployment healthy"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose logs app
+          exit 1
+
+      - name: Show deployed services
+        if: always()
+        run: docker compose ps

@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 import { AppController } from "./app.controller";
 import { AppService } from "./app.service";
 import { DatabaseModule } from "./infrastructure/database/database.module";
+import { MessagingModule } from "./infrastructure/messaging";
 import { AccountsWalletModule } from "./modules/accounts-wallet/accounts-wallet.module";
 import { BillerCatalogModule } from "./modules/biller-catalog/biller-catalog.module";
 import { FeesCommissionsModule } from "./modules/fees-commissions/fees-commissions.module";
@@ -13,6 +14,7 @@ import { ReconciliationModule } from "./modules/reconciliation/reconciliation.mo
 @Module({
   imports: [
     DatabaseModule,
+    MessagingModule,
     BillerCatalogModule,
     FeesCommissionsModule,
     FraudChecksModule,

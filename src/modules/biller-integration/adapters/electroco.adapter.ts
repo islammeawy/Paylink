@@ -1,4 +1,5 @@
 import { createHmac, randomUUID } from "node:crypto";
+import { Money } from "../../../shared/money";
 import { HttpBillerAdapter, type HttpBillerConfig } from "./http-biller-adapter";
 import type {
   BillerInquiryRequest,
@@ -34,7 +35,7 @@ export class ElectroCoAdapter extends HttpBillerAdapter {
 
   protected async providerPay(request: BillerPaymentRequest): Promise<unknown> {
     if (this.config.apiVersion === "V2") {
-      const amountPiasters = Math.round(Number(request.amount) * 100).toString();
+      const amountPiasters = Money.of(request.amount).multiply(100, 0).toFixedString(0);
       const body = JSON.stringify({
         meterId: request.billReference,
         amountPiasters,
@@ -67,6 +68,21 @@ export class ElectroCoAdapter extends HttpBillerAdapter {
     billerCode: string,
     paymentReference: string,
   ): Promise<unknown> {
+    if (this.config.apiVersion === "V2") {
+      const secret = this.config.signingSecret ?? "";
+      const signature = createHmac("sha256", secret)
+        .update(paymentReference)
+        .digest("hex");
+      const response = await this.fetchWithTimeout(
+        `/v2/payments/status?paymentId=${encodeURIComponent(paymentReference)}`,
+        {
+          method: "GET",
+          headers: { "x-paylink-signature": signature },
+        },
+      );
+      return this.readJson(response);
+    }
+
     const response = await this.fetchWithTimeout(
       `/payments/status?ref=${encodeURIComponent(paymentReference)}&biller=${encodeURIComponent(billerCode)}`,
       { method: "GET" },

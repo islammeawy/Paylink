@@ -1,5 +1,7 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { Body, Controller, Get, Headers, Inject, Param, Post, Put, Req, UseGuards } from "@nestjs/common";
 import { ApiHeader, ApiOperation, ApiTags } from "@nestjs/swagger";
+import { ForbiddenError } from "../../../shared/errors";
 import { PAYMENT_SERVICE, type PaymentService } from "../application";
 import { PayBillDto } from "./payment.dto";
 import {
@@ -56,13 +58,45 @@ export class PaymentController {
   callback(
     @Param("billerCode") billerCode: string,
     @Headers("x-callback-key") callbackKey: string,
+    @Headers("x-callback-signature") callbackSignature: string | undefined,
     @Body() body: unknown,
   ) {
+    this.verifyCallbackSignature(callbackSignature, body);
     return this.payments.handleBillerCallback(
       billerCode,
       callbackKey,
       body,
     );
+  }
+
+  private verifyCallbackSignature(
+    signature: string | undefined,
+    body: unknown,
+  ): void {
+    const secret = process.env.BILLER_CALLBACK_SECRET?.trim();
+    if (!secret) {
+      return;
+    }
+    if (!signature?.trim()) {
+      throw new ForbiddenError(
+        "Callback signature is required",
+        "INVALID_CALLBACK_SIGNATURE",
+      );
+    }
+    const expected = createHmac("sha256", secret)
+      .update(JSON.stringify(body ?? {}))
+      .digest("hex");
+    const providedBuf = Buffer.from(signature.trim(), "utf8");
+    const expectedBuf = Buffer.from(expected, "utf8");
+    if (
+      providedBuf.length !== expectedBuf.length ||
+      !timingSafeEqual(providedBuf, expectedBuf)
+    ) {
+      throw new ForbiddenError(
+        "Invalid callback signature",
+        "INVALID_CALLBACK_SIGNATURE",
+      );
+    }
   }
 
   @Get("admin/retry-config")

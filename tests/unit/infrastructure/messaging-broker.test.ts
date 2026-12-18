@@ -160,4 +160,68 @@ describe("Message Broker & Event-Driven Messaging", () => {
       },
     ]);
   });
+
+  it("retries broker subscription with backoff on transient failures and persists reconciliation deduplication", async () => {
+    const subscribe = jest
+      .fn()
+      .mockRejectedValueOnce(new Error("Broker booting"))
+      .mockRejectedValueOnce(new Error("Channel unavailable"))
+      .mockResolvedValueOnce(undefined);
+    const flakyBroker = {
+      publish: jest.fn().mockResolvedValue(undefined),
+      subscribe,
+      isConnected: () => true,
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+
+    const persistedIds = new Set<string>();
+    const repo = {
+      importFile: jest.fn(),
+      recordObservedEvent: jest.fn(async (evt: { eventId: string }) => {
+        if (persistedIds.has(evt.eventId)) {
+          return false;
+        }
+        persistedIds.add(evt.eventId);
+        return true;
+      }),
+    };
+
+    const notifConsumer = new BrokerNotificationConsumer(
+      { consumePaymentEvent: jest.fn(), poll: jest.fn() },
+      flakyBroker,
+    );
+    const reconConsumer = new BrokerReconciliationConsumer(flakyBroker, repo);
+
+    await expect(notifConsumer.subscribeWithRetry(3, 1)).resolves.toBe(true);
+    expect(subscribe).toHaveBeenCalledTimes(3);
+
+    const event = sampleCompletedEvent("evt-persist-1");
+    await reconConsumer.handleEvent(event);
+
+    // Simulate process restart with fresh consumer instance sharing the same DB repo
+    const restartedReconConsumer = new BrokerReconciliationConsumer(
+      flakyBroker,
+      repo,
+    );
+    await restartedReconConsumer.handleEvent(event);
+
+    expect(repo.recordObservedEvent).toHaveBeenCalledTimes(2);
+    expect(reconConsumer.getObservedEvents()).toHaveLength(1);
+    expect(restartedReconConsumer.getObservedEvents()).toHaveLength(0);
+  });
+
+  it("does not record events in BrokerPaymentEventPublisher if broker publish fails", async () => {
+    const failingBroker = {
+      publish: jest.fn().mockRejectedValue(new Error("AMQP connection lost")),
+      subscribe: jest.fn(),
+      isConnected: () => false,
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+
+    const publisher = new BrokerPaymentEventPublisher(failingBroker);
+    const event = sampleCompletedEvent("evt-fail-1");
+
+    await expect(publisher.publish(event)).rejects.toThrow("AMQP connection lost");
+    expect(publisher.getPublishedEvents()).toHaveLength(0);
+  });
 });

@@ -17,6 +17,13 @@ export interface StoredSettlementRecord {
   resolutionNotes: string;
 }
 
+export interface ObservedReconciliationEventInput {
+  eventId: string;
+  eventType: string;
+  paymentId: string;
+  occurredAt: string;
+}
+
 export interface ReconciliationRepositoryPort {
   importFile(
     billerCode: string,
@@ -26,4 +33,5 @@ export interface ReconciliationRepositoryPort {
     uploadedBy: string,
     records: StoredSettlementRecord[],
   ): Promise<ReconciliationReportDto>;
+  recordObservedEvent?(event: ObservedReconciliationEventInput): Promise<boolean>;
 }

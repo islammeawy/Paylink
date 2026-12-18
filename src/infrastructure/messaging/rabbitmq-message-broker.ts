@@ -12,6 +12,7 @@ export interface AmqpMessageLike {
 }
 
 export interface AmqpChannelLike {
+  on?(event: string, listener: (...args: unknown[]) => void): void;
   assertExchange(
     exchange: string,
     type: string,
@@ -42,6 +43,7 @@ export interface AmqpChannelLike {
 }
 
 export interface AmqpConnectionLike {
+  on?(event: string, listener: (...args: unknown[]) => void): void;
   createChannel(): Promise<AmqpChannelLike>;
   close(): Promise<void>;
 }
@@ -140,6 +142,18 @@ export class RabbitMqMessageBroker implements MessageBrokerPort, OnModuleDestroy
       });
       this.connection = connection;
       this.channel = channel;
+      const resetState = () => {
+        if (this.channel === channel) {
+          this.channel = undefined;
+        }
+        if (this.connection === connection) {
+          this.connection = undefined;
+        }
+      };
+      channel.on?.("close", resetState);
+      channel.on?.("error", resetState);
+      connection.on?.("close", resetState);
+      connection.on?.("error", resetState);
       return channel;
     })();
     try {

@@ -13,7 +13,10 @@ import {
 import { PAYMENT_REPOSITORY } from "../../src/modules/payment-processing/application";
 import { PaymentState } from "../../src/modules/payment-processing/domain";
 import type { PaymentRecordDto } from "../../src/modules/payment-processing/application/payment.repository.port";
-import { RECONCILIATION_SERVICE } from "../../src/modules/reconciliation/application";
+import {
+  RECONCILIATION_REPOSITORY,
+  RECONCILIATION_SERVICE,
+} from "../../src/modules/reconciliation/application";
 
 describe("Biller Outage Resilience (E2E)", () => {
   let app: INestApplication;
@@ -245,6 +248,11 @@ describe("Biller Outage Resilience (E2E)", () => {
     parseCsv: jest.fn(() => []),
   };
 
+  const reconciliationRepository = {
+    importFile: jest.fn(),
+    recordObservedEvent: jest.fn(async () => true),
+  };
+
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(WALLET_SERVICE)
@@ -259,6 +267,8 @@ describe("Biller Outage Resilience (E2E)", () => {
       .useValue(paymentRepository)
       .overrideProvider(NOTIFICATION_REPOSITORY)
       .useValue(notificationRepository)
+      .overrideProvider(RECONCILIATION_REPOSITORY)
+      .useValue(reconciliationRepository)
       .overrideProvider(RECONCILIATION_SERVICE)
       .useValue(reconciliationService)
       .compile();

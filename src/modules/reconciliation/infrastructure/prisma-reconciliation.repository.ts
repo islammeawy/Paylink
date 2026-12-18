@@ -4,10 +4,11 @@ import { Prisma } from "@prisma/client";
 import { PrismaService } from "../../../infrastructure/database/prisma.service";
 import { ConflictError } from "../../../shared/errors";
 import type {
+  ObservedReconciliationEventInput,
+  ReconciliationReportDto,
   ReconciliationRepositoryPort,
   StoredSettlementRecord,
 } from "../application";
-import type { ReconciliationReportDto } from "../application";
 
 @Injectable()
 export class PrismaReconciliationRepository implements ReconciliationRepositoryPort {
@@ -81,6 +82,34 @@ export class PrismaReconciliationRepository implements ReconciliationRepositoryP
           "SETTLEMENT_FILE_DUPLICATE",
           { billerCode, settlementDate, fileHash },
         );
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Persists observed payment lifecycle events idempotently in `system_configs`
+   * so broker deduplication survives process restarts without extra migrations.
+   */
+  async recordObservedEvent(
+    event: ObservedReconciliationEventInput,
+  ): Promise<boolean> {
+    try {
+      await this.prisma.systemConfig.create({
+        data: {
+          key: `reconciliation.observed_event:${event.eventId}`,
+          value: JSON.stringify(event),
+          description: "Observed payment lifecycle event for reconciliation",
+          updatedBy: "broker-reconciliation-consumer",
+        },
+      });
+      return true;
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === "P2002"
+      ) {
+        return false;
       }
       throw error;
     }

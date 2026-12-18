@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { ServiceUnavailableError } from "../../../shared/errors";
 import type {
   BillerAdapterPort,
   BillerCallbackOutcome,
@@ -186,14 +187,14 @@ export abstract class HttpBillerAdapter implements BillerAdapterPort {
   }
 }
 
-export class BillerTimeoutError extends Error {
+export class BillerTimeoutError extends ServiceUnavailableError {
   constructor() {
-    super("Biller request timed out");
+    super("Biller request timed out", "BILLER_TIMEOUT");
     this.name = "BillerTimeoutError";
   }
 }
 
-export class BillerUnavailableError extends Error {
+export class BillerUnavailableError extends ServiceUnavailableError {
   constructor(reason: unknown) {
     super(
       reason instanceof Error
@@ -201,6 +202,7 @@ export class BillerUnavailableError extends Error {
         : typeof reason === "string"
           ? reason
           : "Biller unavailable",
+      "BILLER_UNAVAILABLE",
     );
     this.name = "BillerUnavailableError";
   }

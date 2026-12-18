@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable } from "@nestjs/common";
 import { Prisma, type NotificationChannel } from "@prisma/client";
 import { PrismaService } from "../../../infrastructure/database/prisma.service";
 import { PAYMENT_EVENT_TYPES } from "../../../shared/events";
@@ -11,7 +11,10 @@ import type {
 
 @Injectable()
 export class PrismaNotificationRepository implements NotificationRepositoryPort {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    @Inject(PrismaService)
+    private readonly prisma: PrismaService,
+  ) {}
 
   async listPendingPaymentEvents(limit: number): Promise<PaymentOutboxRecord[]> {
     return this.prisma.outboxEvent.findMany({

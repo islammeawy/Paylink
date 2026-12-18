@@ -194,8 +194,10 @@ export class WalletServiceImpl implements WalletService {
   ): Promise<WalletOperationResultDto> {
     const total = this.requireMoney(command.totalAmount);
     const billAmount = this.requireMoney(command.billAmount);
-    const feeAmount = this.requireMoney(command.feeAmount);
-    const commissionAmount = this.requireOptionalMoney(command.commissionAmount);
+    const feeAmount = this.requireNonNegativeMoney(command.feeAmount);
+    const commissionAmount = command.commissionAmount
+      ? this.requireNonNegativeMoney(command.commissionAmount)
+      : undefined;
 
     if (!total.equals(billAmount.add(feeAmount))) {
       throw new ValidationError(
@@ -239,13 +241,18 @@ export class WalletServiceImpl implements WalletService {
         amount: billAmount,
         entryType: "BILL_PAYMENT",
       }),
-      LedgerEntry.create({
-        accountType: "FEE_INCOME",
-        direction: "CREDIT",
-        amount: feeAmount,
-        entryType: "BILL_PAYMENT",
-      }),
     ];
+
+    if (!feeAmount.isZero()) {
+      entries.push(
+        LedgerEntry.create({
+          accountType: "FEE_INCOME",
+          direction: "CREDIT",
+          amount: feeAmount,
+          entryType: "BILL_PAYMENT",
+        }),
+      );
+    }
 
     if (commissionAmount && !commissionAmount.isZero()) {
       entries.push(
@@ -415,6 +422,14 @@ export class WalletServiceImpl implements WalletService {
     const amount = Money.of(value);
     if (!amount.isPositive()) {
       throw new ValidationError("Money amount must be positive", "INVALID_MONEY_AMOUNT");
+    }
+    return amount;
+  }
+
+  private requireNonNegativeMoney(value: string): Money {
+    const amount = Money.of(value);
+    if (amount.isNegative()) {
+      throw new ValidationError("Money amount cannot be negative", "INVALID_MONEY_AMOUNT");
     }
     return amount;
   }

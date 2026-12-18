@@ -5,17 +5,21 @@ import {
   ArrowRight,
   CheckCircle2,
   Loader2,
+  Plus,
   RefreshCw,
   ShieldCheck,
   Sparkles,
+  Wallet,
 } from "lucide-react";
 import { ApiProblemError, paylinkApi } from "../api/client";
 import type {
+  AccountDto,
   BillInquiryDto,
   BillerServiceConfigDto,
   BillerSummaryDto,
   PaymentState,
   ReceiptRecord,
+  WalletBalanceDto,
 } from "../types";
 import {
   createIdempotencyKey,
@@ -34,6 +38,11 @@ import { BillerIcon } from "./BillerIcon";
 
 interface PayBillFlowProps {
   mockMode: boolean;
+  account: AccountDto;
+  wallet: WalletBalanceDto | null;
+  onOpenTopUp: () => void;
+  onOpenVerify: () => void;
+  onPaymentSuccess: () => void;
   onReceiptCreated: (receipt: ReceiptRecord) => void;
   onViewActivity: () => void;
 }
@@ -42,6 +51,11 @@ type FlowStep = "select" | "details" | "summary" | "receipt";
 
 export function PayBillFlow({
   mockMode,
+  account,
+  wallet,
+  onOpenTopUp,
+  onOpenVerify,
+  onPaymentSuccess,
   onReceiptCreated,
   onViewActivity,
 }: PayBillFlowProps) {
@@ -190,7 +204,7 @@ export function PayBillFlow({
       const billReference =
         getPrimaryInputRaw(inputs, activeService.inputFields) || activeService.serviceCode;
       const createdInquiry = await paylinkApi.createInquiry(mockMode, {
-        customerId: "demo-customer-001",
+        customerId: account.id,
         billerCode: selectedBiller.code,
         serviceCode: activeService.serviceCode,
         billReference,
@@ -200,7 +214,7 @@ export function PayBillFlow({
       setInquiry(createdInquiry);
       setStep("summary");
     } catch (err) {
-      if (err instanceof ApiProblemError && err.problem.status === 404) {
+      if (err instanceof ApiProblemError && err.problem.status === 404 && !err.problem.errorCode) {
         try {
           const result = await paylinkApi.validateInquiry(
             mockMode,
@@ -300,11 +314,16 @@ export function PayBillFlow({
     setPaymentUnavailable(false);
 
     try {
+      if (!account.walletId) {
+        setPaymentError("Your account does not have an active wallet.");
+        return;
+      }
+
       const idempotencyKey = createIdempotencyKey();
       const rawRef = getPrimaryInputRaw(inputs, activeService.inputFields);
       const response = await paylinkApi.submitPayment(idempotencyKey, {
-        customerId: inquiry?.customerId ?? "demo-customer-001",
-        walletId: "demo-wallet-001",
+        customerId: inquiry?.customerId ?? account.id,
+        walletId: account.walletId,
         inquiryId: inquiry?.id ?? activeService.serviceId,
         billReference: inquiry?.billReference ?? (rawRef || activeService.serviceCode),
         inputs,
@@ -322,12 +341,13 @@ export function PayBillFlow({
         status: response.data.state,
       });
       onReceiptCreated(receipt);
+      onPaymentSuccess();
       setCompletedReceipt(receipt);
       setStep("receipt");
     } catch (err) {
       if (
         err instanceof ApiProblemError &&
-        (err.problem.status === 404 || err.problem.status === 0)
+        (err.problem.status === 0 || (err.problem.status === 404 && !err.problem.errorCode))
       ) {
         setPaymentUnavailable(true);
       } else if (err instanceof ApiProblemError) {
@@ -345,12 +365,53 @@ export function PayBillFlow({
   if (step === "select") {
     return (
       <div className="space-y-8">
-        <div className="text-center">
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
-            Which bill would you like to pay?
+        <div className="overflow-hidden rounded-3xl bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-950 p-6 text-white shadow-lg">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-2 text-xs font-medium text-emerald-300">
+                <Wallet className="h-4 w-4" />
+                <span>PayLink Wallet · {account.tier === "VERIFIED" ? "Verified (30,000 EGP/day)" : "Basic (5,000 EGP/day)"}</span>
+              </div>
+              <div className="mt-2 text-3xl font-bold tracking-tight">
+                {wallet ? Number(wallet.availableBalance).toFixed(2) : "0.00"}{" "}
+                <span className="text-base font-medium text-slate-300">EGP</span>
+              </div>
+              {wallet && Number(wallet.heldBalance) > 0 && (
+                <div className="mt-1 text-xs text-amber-300">
+                  Held for pending bills: {Number(wallet.heldBalance).toFixed(2)} EGP
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {account.tier === "BASIC" && (
+                <button
+                  type="button"
+                  onClick={onOpenVerify}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3.5 py-2 text-xs font-semibold text-white backdrop-blur transition hover:bg-white/20"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-300" />
+                  Verify KYC
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onOpenTopUp}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-400"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add Money
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
+            Pay a Bill
           </h1>
-          <p className="mt-2 text-sm text-slate-500">
-            Select a provider below for instant, secure bill payment.
+          <p className="mt-1 text-sm text-slate-500">
+            Select a provider below for instant, verified bill payment.
           </p>
         </div>
 

@@ -123,6 +123,101 @@ export interface HealthCheckStatus {
   checkedAt: string;
 }
 
+export interface AccountDto {
+  id: string;
+  phoneNumber: string;
+  fullName: string;
+  nationalId?: string;
+  tier: "BASIC" | "VERIFIED";
+  status: "ACTIVE" | "BLOCKED" | "CLOSED";
+  role: "CUSTOMER" | "AGENT" | "SUPPORT" | "ADMIN";
+  walletId: string | null;
+}
+
+export interface WalletBalanceDto {
+  walletId: string;
+  userId: string;
+  currency: "EGP";
+  availableBalance: string;
+  heldBalance: string;
+}
+
+export interface LedgerHistoryDto {
+  id: string;
+  transactionType: string;
+  entryType: string;
+  accountType: string;
+  direction: "DEBIT" | "CREDIT";
+  amount: string;
+  reference: string;
+  reason: string;
+  createdAt: string;
+}
+
+export interface RefundRequestDto {
+  id: string;
+  paymentId: string;
+  requestedBy: string;
+  reviewedBy?: string;
+  refundAmount: string;
+  status: "REQUESTED" | "APPROVED" | "REJECTED" | "COMPLETED";
+  reason: string;
+}
+
+export interface NotificationLogRecord {
+  notificationId: string;
+  paymentId: string;
+  channel: "SMS" | "PUSH" | "EMAIL";
+  recipient: string;
+  template: string;
+  variables: Record<string, string>;
+  attempts: number;
+  status: "PENDING" | "SENT" | "FAILED" | "UNDELIVERED";
+  lastError?: string;
+}
+
+export interface FeeConfigurationDto {
+  id: string;
+  serviceId: string;
+  strategyType: "FIXED" | "PERCENTAGE_MIN" | "TIERED";
+  fixedFee?: string | null;
+  percentageRate?: string | null;
+  minFee?: string | null;
+  tierThreshold?: string | null;
+  feeUpToThreshold?: string | null;
+  feeAboveThreshold?: string | null;
+  isActive: boolean;
+}
+
+export interface PromotionDto {
+  id: string;
+  billerId: string;
+  startDate: string;
+  endDate: string;
+  isActive: boolean;
+}
+
+export interface FraudLimitsDto {
+  basicDailyLimit: string;
+  verifiedDailyLimit: string;
+  minPaymentAmount: string;
+  maxPaymentAmount: string;
+  velocityMaxAttempts: number;
+  velocityWindowSeconds: number;
+  velocityBlockMinutes: number;
+}
+
+export interface FraudBlockDto {
+  id: string;
+  customerId: string;
+  blockType: "MANUAL" | "VELOCITY";
+  reason: string;
+  blockedBy?: string | null;
+  blockedUntil?: string | null;
+  isActive: boolean;
+  createdAt: string;
+}
+
 export interface ReceiptRecord {
   id: string;
   paymentId?: string;
@@ -138,4 +233,6 @@ export interface ReceiptRecord {
   createdAt: string;
   mode: "Paid" | "Demo";
   status?: PaymentState;
+  refundId?: string;
+  refundStatus?: "REQUESTED" | "APPROVED" | "REJECTED" | "COMPLETED";
 }

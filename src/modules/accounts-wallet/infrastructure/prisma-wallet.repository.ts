@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../../../infrastructure/database/prisma.service";
 import { ConflictError, NotFoundError, ValidationError } from "../../../shared/errors";
 import { Money } from "../../../shared/money";
-import type { LedgerJournal } from "../domain";
+import { LedgerEntry, LedgerJournal } from "../domain";
 import type {
   RegisterAccountRecord,
   WalletRepositoryPort,
@@ -19,7 +19,10 @@ import type {
 
 @Injectable()
 export class PrismaWalletRepository implements WalletRepositoryPort {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    @Inject(PrismaService)
+    private readonly prisma: PrismaService,
+  ) {}
 
   async registerAccount(record: RegisterAccountRecord): Promise<AccountDto> {
     return this.prisma.$transaction(async (tx) => {
@@ -337,6 +340,38 @@ export class PrismaWalletRepository implements WalletRepositoryPort {
         where: { id: refundRequestId },
         data: { status: "APPROVED", reviewedBy: reviewerId },
       });
+
+      const targetWallet = await tx.wallet.findFirst({
+        where: { userId: refund.requestedBy },
+        select: { id: true },
+      });
+      if (targetWallet) {
+        await this.lockWallet(tx, targetWallet.id);
+        const refundAmount = Money.of(refund.refundAmount.toString());
+        const journal = LedgerJournal.balanced({
+          transactionType: "REFUND",
+          reference: refundRequestId,
+          createdBy: reviewerId,
+          reason,
+          entries: [
+            LedgerEntry.create({
+              walletId: targetWallet.id,
+              accountType: "CUSTOMER_AVAILABLE",
+              direction: "CREDIT",
+              amount: refundAmount,
+              entryType: "REFUND",
+            }),
+            LedgerEntry.create({
+              accountType: "BILLER_PAYABLE",
+              direction: "DEBIT",
+              amount: refundAmount,
+              entryType: "REFUND",
+            }),
+          ],
+        });
+        await this.postJournalTx(tx, journal, reviewerId, "ADMIN");
+      }
+
       await tx.auditLog.create({
         data: {
           id: randomUUID(),

@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Inject,
   Param,
   Post,
   Put,
@@ -42,7 +43,10 @@ import { CreateFraudBlockDto, UpdateFraudLimitsDto } from "./fraud-checks.dto";
 @UseGuards(AdminRoleGuard)
 @Controller("api/v1/admin/fraud")
 export class AdminFraudChecksController {
-  constructor(private readonly fraudService: FraudChecksServiceImpl) {}
+  constructor(
+    @Inject(FraudChecksServiceImpl)
+    private readonly fraudService: FraudChecksServiceImpl,
+  ) {}
 
   @Get("limits")
   @ApiOperation({ summary: "Get active runtime fraud rules and payment limits" })

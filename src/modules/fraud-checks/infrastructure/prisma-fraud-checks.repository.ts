@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable } from "@nestjs/common";
 import { Prisma, type FraudBlock as PrismaFraudBlock } from "@prisma/client";
 import { PrismaService } from "../../../infrastructure/database/prisma.service";
 import { ConflictError, NotFoundError } from "../../../shared/errors";
@@ -41,7 +41,10 @@ const LIMIT_CONFIG_DESCRIPTIONS: Record<string, string> = {
 
 @Injectable()
 export class PrismaFraudChecksRepository implements FraudChecksRepositoryPort {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    @Inject(PrismaService)
+    private readonly prisma: PrismaService,
+  ) {}
 
   async loadLimitsConfig(): Promise<FraudLimitsConfig> {
     return this.loadLimitsConfigWithClient(this.prisma);

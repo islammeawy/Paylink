@@ -1,15 +1,18 @@
 import { createHash, randomUUID } from "node:crypto";
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
-import { PrismaService } from "../database/prisma.service";
 import type {
   AuditLogRecordInput,
   AuditLoggerPort,
 } from "../../shared/audit";
+import { PrismaService } from "../database/prisma.service";
 
 @Injectable()
 export class PrismaAuditLogger implements AuditLoggerPort {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    @Inject(PrismaService)
+    private readonly prisma: PrismaService,
+  ) {}
 
   async record(entry: AuditLogRecordInput): Promise<void> {
     const timestamp = entry.timestamp ?? new Date();

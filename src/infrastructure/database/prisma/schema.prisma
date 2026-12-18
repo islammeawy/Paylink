@@ -345,7 +345,7 @@ model IdempotencyKey {
   idempotencyKey  String            @map("idempotency_key")
   requestHash     String            @map("request_hash")
   status          IdempotencyStatus @default(PROCESSING)
-  responsePayload Json?
+  responsePayload Json?             @map("response_payload")
   paymentId       String?           @map("payment_id")
   expiresAt       DateTime          @map("expires_at")
   createdAt       DateTime          @default(now()) @map("created_at")

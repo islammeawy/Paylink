@@ -1,13 +1,22 @@
 import type {
+  AccountDto,
   BillInquiryDto,
   BillerSummaryDto,
   CreateInquiryPayload,
+  FeeConfigurationDto,
+  FraudBlockDto,
+  FraudLimitsDto,
   HealthCheckStatus,
+  LedgerHistoryDto,
+  NotificationLogRecord,
   PayBillPayload,
   PaymentApiResponse,
   PaymentInputValidationResult,
   PaymentResultDto,
   ProblemDetails,
+  PromotionDto,
+  RefundRequestDto,
+  WalletBalanceDto,
 } from "../types";
 
 export class ApiProblemError extends Error {
@@ -318,6 +327,60 @@ export const paylinkApi = {
     return res.data;
   },
 
+  async ensureCustomerWallet(
+    neededAmount = "1",
+  ): Promise<{ customerId: string; walletId: string }> {
+    const demoPhone = "+201099999999";
+    const found = await requestJson<
+      Array<{ id: string; phoneNumber: string; walletId: string | null }>
+    >(`/api/v1/accounts/search?q=${encodeURIComponent(demoPhone)}`);
+
+    let account = found.data.find((a) => a.phoneNumber === demoPhone && a.walletId);
+    if (!account) {
+      const created = await requestJson<{
+        id: string;
+        phoneNumber: string;
+        walletId: string | null;
+      }>("/api/v1/accounts", {
+        method: "POST",
+        body: JSON.stringify({
+          phoneNumber: demoPhone,
+          fullName: "PayLink Customer",
+          role: "CUSTOMER",
+        }),
+      });
+      account = created.data;
+    }
+
+    if (!account.walletId) {
+      throw new ApiProblemError({
+        title: "Wallet Unavailable",
+        status: 422,
+        detail: "Customer account does not have an active wallet.",
+        errorCode: "WALLET_NOT_FOUND",
+      });
+    }
+
+    const balance = await requestJson<{ availableBalance: string }>(
+      `/api/v1/wallets/${encodeURIComponent(account.walletId)}`,
+    );
+    const needed = Number(neededAmount);
+    const current = Number(balance.data.availableBalance);
+    if (Number.isFinite(needed) && current < needed) {
+      await requestJson("/api/v1/wallets/top-up", {
+        method: "POST",
+        body: JSON.stringify({
+          walletId: account.walletId,
+          amount: "5000.00",
+          reference: `WEB-TOPUP-${Date.now()}`,
+          source: "SIMULATED_CARD",
+        }),
+      });
+    }
+
+    return { customerId: account.id, walletId: account.walletId };
+  },
+
   async createInquiry(
     mockMode: boolean,
     payload: CreateInquiryPayload,
@@ -386,6 +449,317 @@ export const paylinkApi = {
     const res = await requestJson<PaymentResultDto>(
       `/api/v1/payments/${encodeURIComponent(paymentId.trim())}`,
     );
+    return res.data;
+  },
+
+  async searchAccounts(query: string): Promise<AccountDto[]> {
+    const res = await requestJson<AccountDto[]>(
+      `/api/v1/accounts/search?q=${encodeURIComponent(query.trim())}`,
+    );
+    return res.data;
+  },
+
+  async registerAccount(payload: {
+    phoneNumber: string;
+    fullName: string;
+    nationalId?: string;
+    role?: "CUSTOMER" | "AGENT";
+  }): Promise<AccountDto> {
+    const res = await requestJson<AccountDto>("/api/v1/accounts", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    return res.data;
+  },
+
+  async getAccount(accountId: string): Promise<AccountDto> {
+    const res = await requestJson<AccountDto>(
+      `/api/v1/accounts/${encodeURIComponent(accountId)}`,
+    );
+    return res.data;
+  },
+
+  async verifyAccount(accountId: string, nationalId: string): Promise<AccountDto> {
+    const res = await requestJson<AccountDto>(
+      `/api/v1/accounts/${encodeURIComponent(accountId)}/verify`,
+      {
+        method: "POST",
+        body: JSON.stringify({ nationalId }),
+      },
+    );
+    return res.data;
+  },
+
+  async getWalletBalance(walletId: string): Promise<WalletBalanceDto> {
+    const res = await requestJson<WalletBalanceDto>(
+      `/api/v1/wallets/${encodeURIComponent(walletId)}`,
+    );
+    return res.data;
+  },
+
+  async getWalletHistory(walletId: string): Promise<LedgerHistoryDto[]> {
+    const res = await requestJson<LedgerHistoryDto[]>(
+      `/api/v1/wallets/${encodeURIComponent(walletId)}/history`,
+    );
+    return res.data;
+  },
+
+  async topUpWallet(payload: {
+    walletId: string;
+    amount: string;
+    reference: string;
+    source: "SIMULATED_CARD" | "AGENT_CASH";
+  }): Promise<{ walletId: string; availableBalance: string; heldBalance: string }> {
+    const res = await requestJson<{
+      walletId: string;
+      availableBalance: string;
+      heldBalance: string;
+    }>("/api/v1/wallets/top-up", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    return res.data;
+  },
+
+  async requestRefund(payload: {
+    paymentId: string;
+    requestedBy: string;
+    amount: string;
+    reason: string;
+  }): Promise<RefundRequestDto> {
+    const res = await requestJson<RefundRequestDto>("/api/v1/refunds", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    return res.data;
+  },
+
+  async approveRefund(
+    refundRequestId: string,
+    reason: string,
+    actorId: string,
+  ): Promise<RefundRequestDto> {
+    const res = await requestJson<RefundRequestDto>(
+      `/api/v1/admin/refunds/${encodeURIComponent(refundRequestId)}/approve`,
+      {
+        method: "POST",
+        headers: {
+          "x-user-role": "ADMIN",
+          "x-actor-id": actorId,
+        },
+        body: JSON.stringify({ refundRequestId, reason }),
+      },
+    );
+    return res.data;
+  },
+
+  async rejectRefund(
+    refundRequestId: string,
+    reason: string,
+    actorId: string,
+  ): Promise<RefundRequestDto> {
+    const res = await requestJson<RefundRequestDto>(
+      `/api/v1/admin/refunds/${encodeURIComponent(refundRequestId)}/reject`,
+      {
+        method: "POST",
+        headers: {
+          "x-user-role": "ADMIN",
+          "x-actor-id": actorId,
+        },
+        body: JSON.stringify({ refundRequestId, reason }),
+      },
+    );
+    return res.data;
+  },
+
+  async listNotifications(filter?: {
+    recipient?: string;
+    paymentId?: string;
+  }): Promise<NotificationLogRecord[]> {
+    const params = new URLSearchParams();
+    if (filter?.recipient) params.set("recipient", filter.recipient);
+    if (filter?.paymentId) params.set("paymentId", filter.paymentId);
+    const qs = params.toString();
+    const res = await requestJson<NotificationLogRecord[]>(
+      `/api/v1/notifications${qs ? `?${qs}` : ""}`,
+    );
+    return res.data;
+  },
+
+  async toggleBillerStatus(
+    billerId: string,
+    isActive: boolean,
+    actorId: string,
+  ): Promise<unknown> {
+    const res = await requestJson(`/api/v1/admin/billers/${encodeURIComponent(billerId)}/status`, {
+      method: "PATCH",
+      headers: {
+        "x-user-role": "ADMIN",
+        "x-actor-id": actorId,
+      },
+      body: JSON.stringify({ isActive }),
+    });
+    return res.data;
+  },
+
+  async listFees(actorId: string): Promise<FeeConfigurationDto[]> {
+    const res = await requestJson<FeeConfigurationDto[]>("/api/v1/admin/fees", {
+      headers: {
+        "x-user-role": "ADMIN",
+        "x-actor-id": actorId,
+      },
+    });
+    return res.data;
+  },
+
+  async upsertFee(
+    serviceId: string,
+    payload: {
+      strategyType: "FIXED" | "PERCENTAGE_MIN" | "TIERED";
+      fixedFee?: string;
+      percentageRate?: string;
+      minFee?: string;
+      tierThreshold?: string;
+      feeUpToThreshold?: string;
+      feeAboveThreshold?: string;
+    },
+    actorId: string,
+  ): Promise<FeeConfigurationDto> {
+    const res = await requestJson<FeeConfigurationDto>(
+      `/api/v1/admin/fees/${encodeURIComponent(serviceId)}`,
+      {
+        method: "PUT",
+        headers: {
+          "x-user-role": "ADMIN",
+          "x-actor-id": actorId,
+        },
+        body: JSON.stringify(payload),
+      },
+    );
+    return res.data;
+  },
+
+  async listPromotions(actorId: string): Promise<PromotionDto[]> {
+    const res = await requestJson<PromotionDto[]>("/api/v1/admin/promotions", {
+      headers: {
+        "x-user-role": "ADMIN",
+        "x-actor-id": actorId,
+      },
+    });
+    return res.data;
+  },
+
+  async setPromotion(
+    payload: { billerId: string; startDate: string; endDate: string; isActive?: boolean },
+    actorId: string,
+  ): Promise<PromotionDto> {
+    const res = await requestJson<PromotionDto>("/api/v1/admin/promotions", {
+      method: "PUT",
+      headers: {
+        "x-user-role": "ADMIN",
+        "x-actor-id": actorId,
+      },
+      body: JSON.stringify(payload),
+    });
+    return res.data;
+  },
+
+  async getFraudLimits(actorId: string): Promise<FraudLimitsDto> {
+    const res = await requestJson<FraudLimitsDto>("/api/v1/admin/fraud/limits", {
+      headers: {
+        "x-user-role": "ADMIN",
+        "x-actor-id": actorId,
+      },
+    });
+    return res.data;
+  },
+
+  async updateFraudLimits(
+    payload: Partial<FraudLimitsDto>,
+    actorId: string,
+  ): Promise<FraudLimitsDto> {
+    const res = await requestJson<FraudLimitsDto>("/api/v1/admin/fraud/limits", {
+      method: "PUT",
+      headers: {
+        "x-user-role": "ADMIN",
+        "x-actor-id": actorId,
+      },
+      body: JSON.stringify(payload),
+    });
+    return res.data;
+  },
+
+  async listFraudBlocks(actorId: string): Promise<FraudBlockDto[]> {
+    const res = await requestJson<FraudBlockDto[]>("/api/v1/admin/fraud/blocks", {
+      headers: {
+        "x-user-role": "ADMIN",
+        "x-actor-id": actorId,
+      },
+    });
+    return res.data;
+  },
+
+  async blockAccount(
+    payload: { customerId: string; reason: string },
+    actorId: string,
+  ): Promise<FraudBlockDto> {
+    const res = await requestJson<FraudBlockDto>("/api/v1/admin/fraud/blocks", {
+      method: "POST",
+      headers: {
+        "x-user-role": "ADMIN",
+        "x-actor-id": actorId,
+      },
+      body: JSON.stringify(payload),
+    });
+    return res.data;
+  },
+
+  async unblockAccount(blockId: string, actorId: string): Promise<void> {
+    await requestJson(`/api/v1/admin/fraud/blocks/${encodeURIComponent(blockId)}`, {
+      method: "DELETE",
+      headers: {
+        "x-user-role": "ADMIN",
+        "x-actor-id": actorId,
+      },
+    });
+  },
+
+  async resolveUnknownPayment(
+    paymentId: string,
+    payload: { outcome: "CONFIRMED" | "REFUSED"; billerReference?: string; reason?: string },
+    actorId: string,
+  ): Promise<PaymentResultDto> {
+    const res = await requestJson<PaymentResultDto>(
+      `/api/v1/payments/${encodeURIComponent(paymentId)}/resolve`,
+      {
+        method: "POST",
+        headers: {
+          "x-user-role": "ADMIN",
+          "x-actor-id": actorId,
+        },
+        body: JSON.stringify(payload),
+      },
+    );
+    return res.data;
+  },
+
+  async importSettlement(
+    payload: {
+      billerCode: string;
+      settlementDate: string;
+      fileName: string;
+      records: Array<{ billerReference: string; amount: string; billerStatus: string }>;
+    },
+    actorId: string,
+  ): Promise<unknown> {
+    const res = await requestJson("/api/v1/admin/reconciliation/settlements", {
+      method: "POST",
+      headers: {
+        "x-user-role": "ADMIN",
+        "x-actor-id": actorId,
+      },
+      body: JSON.stringify(payload),
+    });
     return res.data;
   },
 };

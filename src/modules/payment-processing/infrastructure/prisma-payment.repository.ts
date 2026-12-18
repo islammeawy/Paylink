@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../../../infrastructure/database/prisma.service";
 import { ConflictError, NotFoundError, ValidationError } from "../../../shared/errors";
@@ -17,7 +17,10 @@ import type {
 
 @Injectable()
 export class PrismaPaymentRepository implements PaymentRepositoryPort {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    @Inject(PrismaService)
+    private readonly prisma: PrismaService,
+  ) {}
 
   async createBillInquiry(record: CreateBillInquiryRecord): Promise<LockBillInquiryDto> {
     const created = await this.prisma.billInquiry.create({

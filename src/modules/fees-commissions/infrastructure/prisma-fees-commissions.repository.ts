@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable } from "@nestjs/common";
 import {
   Prisma,
   type FeeConfiguration as PrismaFeeConfiguration,
@@ -17,7 +17,10 @@ import {
 export class PrismaFeesCommissionsRepository
   implements FeesCommissionsRepositoryPort
 {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    @Inject(PrismaService)
+    private readonly prisma: PrismaService,
+  ) {}
 
   async findActiveFeeConfigByServiceId(
     serviceId: string,

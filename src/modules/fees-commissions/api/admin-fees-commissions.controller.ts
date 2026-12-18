@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Inject,
   Param,
   Put,
   Req,
@@ -38,7 +39,10 @@ import { SetPromotionDto, UpsertFeeConfigDto } from "./fees-commissions.dto";
 @UseGuards(AdminRoleGuard)
 @Controller("api/v1/admin")
 export class AdminFeesCommissionsController {
-  constructor(private readonly feesService: FeesCommissionsServiceImpl) {}
+  constructor(
+    @Inject(FeesCommissionsServiceImpl)
+    private readonly feesService: FeesCommissionsServiceImpl,
+  ) {}
 
   @Get("fees")
   @ApiOperation({ summary: "List all active service fee configurations" })

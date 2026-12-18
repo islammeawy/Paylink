@@ -71,20 +71,40 @@ docker compose ps
 - **Health Check:** `http://localhost:3000/health`
 - **Swagger / OpenAPI UI:** `http://localhost:3000/api/docs`
 
-### Option 2: Local Development & Seeding
-```bash
-npm ci
-npm run prisma:generate
-docker compose up -d db rabbitmq
-npx prisma migrate deploy
+### Option 2: Local Backend Server + Web UI (`:3000` & `:5173`)
+1. **Start infrastructure & mock billers** (PostgreSQL `5432`, RabbitMQ `5672`, ElectroCo `4001`, AquaCo `4002`, TopUpNet `4003`):
+   ```bash
+   npm ci
+   npm run prisma:generate
+   docker compose up -d db rabbitmq electroco aquaco topupnet
+   npx prisma migrate deploy
 
-# Idempotent seeds (safe to run multiple times; never overwrite runtime admin edits)
-npm run seed:catalog
-npm run seed:fees
-npm run seed:fraud
+   # Idempotent seeds (safe to run multiple times; never overwrite runtime admin edits)
+   npm run seed:catalog
+   npm run seed:fees
+   npm run seed:fraud
+   ```
+2. **Configure local `.env`** (for local Node.js runs outside Docker):
+   ```env
+   DATABASE_URL=postgresql://paylink:paylink@localhost:5432/paylink?schema=public
+   RABBITMQ_URL=amqp://paylink:paylink@localhost:5672
+   ELECTROCO_API_URL=http://localhost:4001
+   AQUACO_API_URL=http://localhost:4002
+   TOPUPNET_API_URL=http://localhost:4003
+   ```
+3. **Start the Backend API (`:3000`) & Web UI (`:5173`)** in two terminals:
+   ```bash
+   # Terminal 1 — Backend API (watch mode; or use: npm run build && npm start)
+   npm run dev
 
-npm run dev
-```
+   # Terminal 2 — PayLink Web App (proxies /api and /health -> http://localhost:3000)
+   npm --prefix web install
+   npm --prefix web run dev
+   ```
+4. **Open the App:**
+   - **Web App:** `http://localhost:5173` (Customer Sign In / Register, or **Admin** tab with username `admin` and password `admin`)
+   - **Health Check:** `http://localhost:3000/health`
+   - **Swagger / OpenAPI UI:** `http://localhost:3000/api/docs`
 
 ---
 

@@ -54,6 +54,20 @@ export class DomainExceptionFilter implements ExceptionFilter {
       return;
     }
 
+    if (exception instanceof Error) {
+      console.error("Unhandled exception in DomainExceptionFilter:", {
+        message: exception.message,
+        stack: exception.stack,
+        cause: exception.cause,
+        path: request.url,
+      });
+    } else {
+      console.error("Unhandled non-Error exception in DomainExceptionFilter:", {
+        exception,
+        path: request.url,
+      });
+    }
+
     response.status(500).json({
       type: "https://paylink.local/problems/internal-error",
       title: "Internal Server Error",

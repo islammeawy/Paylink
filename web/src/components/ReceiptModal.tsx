@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CheckCircle2, Printer, RefreshCw, X } from "lucide-react";
 import { ApiProblemError, paylinkApi } from "../api/client";
 import type { ReceiptRecord } from "../types";
@@ -6,13 +6,28 @@ import { BillerIcon } from "./BillerIcon";
 
 interface ReceiptModalProps {
   receipt: ReceiptRecord | null;
+  customerId?: string;
   onClose: () => void;
   onUpdateReceipt?: (updated: ReceiptRecord) => void;
 }
 
-export function ReceiptModal({ receipt, onClose, onUpdateReceipt }: ReceiptModalProps) {
+export function ReceiptModal({
+  receipt,
+  customerId,
+  onClose,
+  onUpdateReceipt,
+}: ReceiptModalProps) {
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [refundMsg, setRefundMsg] = useState<string | null>(null);
+  const [requestingRefund, setRequestingRefund] = useState(false);
+
+  useEffect(() => {
+    setRefreshError(null);
+    setRefundMsg(null);
+    setRequestingRefund(false);
+    setRefreshing(false);
+  }, [receipt?.id]);
 
   if (!receipt) return null;
 
@@ -44,6 +59,35 @@ export function ReceiptModal({ receipt, onClose, onUpdateReceipt }: ReceiptModal
       }
     } finally {
       setRefreshing(false);
+    }
+  }
+
+  async function handleRequestRefund() {
+    if (!receipt?.paymentId || !customerId) return;
+    setRequestingRefund(true);
+    setRefreshError(null);
+    setRefundMsg(null);
+    try {
+      const req = await paylinkApi.requestRefund({
+        paymentId: receipt.paymentId,
+        requestedBy: customerId,
+        amount: receipt.totalAmount,
+        reason: "Customer requested refund via PayLink Web",
+      });
+      setRefundMsg(`Refund requested (${req.status}) — ID: ${req.id}`);
+      onUpdateReceipt?.({
+        ...receipt,
+        refundId: req.id,
+        refundStatus: req.status,
+      });
+    } catch (err) {
+      if (err instanceof ApiProblemError) {
+        setRefreshError(err.problem.detail || "Unable to request refund.");
+      } else {
+        setRefreshError("Unable to request refund.");
+      }
+    } finally {
+      setRequestingRefund(false);
     }
   }
 
@@ -81,19 +125,38 @@ export function ReceiptModal({ receipt, onClose, onUpdateReceipt }: ReceiptModal
               {receipt.totalAmount}{" "}
               <span className="text-base font-medium text-slate-500">EGP</span>
             </div>
-            <span
-              className={`mt-2 inline-flex items-center rounded-full px-3 py-0.5 text-xs font-semibold ${
-                receipt.mode === "Demo"
-                  ? "bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200"
-                  : "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200"
-              }`}
-            >
-              {receipt.mode === "Demo"
-                ? "Demo Receipt"
-                : receipt.status
-                  ? `Paid · ${receipt.status}`
-                  : "Paid"}
-            </span>
+            <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5">
+              <span
+                className={`inline-flex items-center rounded-full px-3 py-0.5 text-xs font-semibold ${
+                  receipt.mode === "Demo"
+                    ? "bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200"
+                    : "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200"
+                }`}
+              >
+                {receipt.mode === "Demo"
+                  ? "Demo Receipt"
+                  : receipt.status
+                    ? `Paid · ${receipt.status}`
+                    : "Paid"}
+              </span>
+              {receipt.refundStatus && (
+                <span
+                  className={`inline-flex items-center rounded-full px-3 py-0.5 text-xs font-semibold ${
+                    receipt.refundStatus === "APPROVED" || receipt.refundStatus === "COMPLETED"
+                      ? "bg-sky-50 text-sky-700 ring-1 ring-sky-200"
+                      : receipt.refundStatus === "REJECTED"
+                        ? "bg-rose-50 text-rose-700 ring-1 ring-rose-200"
+                        : "bg-amber-50 text-amber-700 ring-1 ring-amber-200"
+                  }`}
+                >
+                  {receipt.refundStatus === "APPROVED" || receipt.refundStatus === "COMPLETED"
+                    ? "Refunded"
+                    : receipt.refundStatus === "REJECTED"
+                      ? "Refund Rejected"
+                      : "Refund Pending"}
+                </span>
+              )}
+            </div>
           </div>
 
           <div className="mt-6 space-y-3 rounded-2xl bg-slate-50 p-4 text-sm">
@@ -108,6 +171,14 @@ export function ReceiptModal({ receipt, onClose, onUpdateReceipt }: ReceiptModal
                 <span className="text-slate-500">Payment ID</span>
                 <span className="font-mono text-xs font-medium text-slate-700">
                   {receipt.paymentId}
+                </span>
+              </div>
+            )}
+            {receipt.refundId && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500">Refund ID</span>
+                <span className="font-mono text-xs font-medium text-slate-700 break-all text-right">
+                  {receipt.refundId}
                 </span>
               </div>
             )}
@@ -137,19 +208,38 @@ export function ReceiptModal({ receipt, onClose, onUpdateReceipt }: ReceiptModal
           {refreshError && (
             <p className="mt-3 text-center text-xs text-rose-600">{refreshError}</p>
           )}
+          {refundMsg && (
+            <p className="mt-3 text-center text-xs font-medium text-emerald-700">
+              {refundMsg}
+            </p>
+          )}
 
-          <div className="mt-6 flex items-center gap-3">
+          <div className="mt-6 flex flex-wrap items-center gap-2.5">
             {receipt.mode === "Paid" && receipt.paymentId && (
               <button
                 type="button"
                 onClick={() => void handleRefreshStatus()}
                 disabled={refreshing}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
               >
-                <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />
+                <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
                 Refresh
               </button>
             )}
+            {receipt.mode === "Paid" &&
+              receipt.paymentId &&
+              customerId &&
+              receipt.status === "COMPLETED" &&
+              !receipt.refundStatus && (
+                <button
+                  type="button"
+                  onClick={() => void handleRequestRefund()}
+                  disabled={requestingRefund}
+                  className="inline-flex items-center justify-center rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
+                >
+                  {requestingRefund ? "Requesting..." : "Request Refund"}
+                </button>
+              )}
             <button
               type="button"
               onClick={() => window.print()}

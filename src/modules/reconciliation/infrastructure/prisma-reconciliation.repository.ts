@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../../../infrastructure/database/prisma.service";
 import { ConflictError } from "../../../shared/errors";
@@ -12,7 +12,10 @@ import type {
 
 @Injectable()
 export class PrismaReconciliationRepository implements ReconciliationRepositoryPort {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    @Inject(PrismaService)
+    private readonly prisma: PrismaService,
+  ) {}
 
   async importFile(
     billerCode: string,

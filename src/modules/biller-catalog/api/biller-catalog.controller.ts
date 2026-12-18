@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Post } from "@nestjs/common";
+import { Body, Controller, Get, HttpCode, Inject, Param, Post } from "@nestjs/common";
 import { ApiOperation, ApiParam, ApiResponse, ApiTags } from "@nestjs/swagger";
 import { BillerCatalogServiceImpl } from "../application";
 import { ValidatePaymentInputBodyDto } from "./biller-catalog.dto";
@@ -6,7 +6,10 @@ import { ValidatePaymentInputBodyDto } from "./biller-catalog.dto";
 @ApiTags("Biller Catalog (Customer)")
 @Controller("api/v1/billers")
 export class BillerCatalogController {
-  constructor(private readonly catalogService: BillerCatalogServiceImpl) {}
+  constructor(
+    @Inject(BillerCatalogServiceImpl)
+    private readonly catalogService: BillerCatalogServiceImpl,
+  ) {}
 
   @Get()
   @ApiOperation({ summary: "List all active billers and active services" })

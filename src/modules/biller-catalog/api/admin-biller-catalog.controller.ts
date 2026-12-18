@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Inject,
   Param,
   Patch,
   Post,
@@ -44,7 +45,10 @@ import {
 @UseGuards(AdminRoleGuard)
 @Controller("api/v1/admin")
 export class AdminBillerCatalogController {
-  constructor(private readonly catalogService: BillerCatalogServiceImpl) {}
+  constructor(
+    @Inject(BillerCatalogServiceImpl)
+    private readonly catalogService: BillerCatalogServiceImpl,
+  ) {}
 
   @Post("billers")
   @ApiOperation({ summary: "Create a new biller" })

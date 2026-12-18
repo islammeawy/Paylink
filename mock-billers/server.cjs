@@ -189,7 +189,7 @@ function createMockBillerServer(options = {}) {
           refused ? 400 : 200,
           refused
             ? "<Payment><ErrorCode>AQUA_OVER_BILL</ErrorCode><Message>Amount exceeds bill</Message></Payment>"
-            : "<Payment><Status>CONFIRMED</Status><BillerReference>AQUA-1001</BillerReference></Payment>",
+            : `<Payment><Status>CONFIRMED</Status><BillerReference>AQUA-${Date.now()}</BillerReference></Payment>`,
         );
         return;
       }

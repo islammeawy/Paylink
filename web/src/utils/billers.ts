@@ -162,9 +162,13 @@ export function createReceiptReference(billerCode: string): string {
   return `PL-${short}-${num}`;
 }
 
-export function loadReceipts(): ReceiptRecord[] {
+function receiptsKey(accountId: string): string {
+  return `${ACTIVITY_STORAGE_KEY}_${accountId}`;
+}
+
+export function loadReceipts(accountId: string): ReceiptRecord[] {
   try {
-    const raw = localStorage.getItem(ACTIVITY_STORAGE_KEY);
+    const raw = localStorage.getItem(receiptsKey(accountId));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as ReceiptRecord[]) : [];
@@ -173,20 +177,20 @@ export function loadReceipts(): ReceiptRecord[] {
   }
 }
 
-export function saveReceipt(receipt: ReceiptRecord): ReceiptRecord[] {
-  const existing = loadReceipts();
+export function saveReceipt(accountId: string, receipt: ReceiptRecord): ReceiptRecord[] {
+  const existing = loadReceipts(accountId);
   const updated = [receipt, ...existing].slice(0, 50);
   try {
-    localStorage.setItem(ACTIVITY_STORAGE_KEY, JSON.stringify(updated));
+    localStorage.setItem(receiptsKey(accountId), JSON.stringify(updated));
   } catch {
     // Ignore storage quota errors
   }
   return updated;
 }
 
-export function clearReceipts(): ReceiptRecord[] {
+export function clearReceipts(accountId: string): ReceiptRecord[] {
   try {
-    localStorage.removeItem(ACTIVITY_STORAGE_KEY);
+    localStorage.removeItem(receiptsKey(accountId));
   } catch {
     // Ignore storage errors
   }

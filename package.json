@@ -18,6 +18,7 @@
     "seed:catalog": "tsx src/modules/biller-catalog/infrastructure/biller-catalog.seed.ts",
     "seed:fees": "tsx src/modules/fees-commissions/infrastructure/fees-commissions.seed.ts",
     "seed:fraud": "tsx src/modules/fraud-checks/infrastructure/fraud-checks.seed.ts",
+    "perf:payments": "node scripts/perf/payment-load.mjs",
     "build": "tsc"
   },
   "prisma": {

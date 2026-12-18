@@ -44,32 +44,18 @@
 
 ## 2. Verification & Coverage Breakdown
 
-Verified on `docs/student2-patterns-and-report` (`develop` `342ae57` + final `AdminRoleGuard` cleanup) with PostgreSQL 17 (`paylink-db`):
+Verified on `develop` (`695824a` + `chore/final-submission-closure`) — note that full DB integration/E2E coverage (`RUN_DB_INTEGRATION=true npm run test:cov`) requires PostgreSQL running; unit-only coverage is lower when DB-backed suites are skipped:
 
 - `npm run lint` (`eslint .`): **0 errors** (hexagonal layer & module boundary checks green)
-- `npm run test:unit`: **14 suites passed, 81 tests passed**
-- `RUN_DB_INTEGRATION=true npm run test:integration`: **4 suites passed, 16 tests passed** (`5` always-on DI/config assertions + `11` DB-gated tests when `RUN_DB_INTEGRATION=true`)
-- `npm run test:e2e`: **4 suites passed, 13 tests passed**
 - `npm run build` (`tsc`): **0 errors**
-- `RUN_DB_INTEGRATION=true npm run test:cov` (Full CI Suite — **22 suites passed, 110 tests passed**; running `npm run test:cov` locally without `RUN_DB_INTEGRATION=true` runs **99** tests):
-
-| Scope | % Stmts | % Branch | % Funcs | % Lines | Status vs >= 70% Gate |
-| :--- | :---: | :---: | :---: | :---: | :--- |
-| **All Files (Repo Total)** | **93.34%** | **82.64%** | **94.07%** | **93.07%** | Exceeds target |
-| `src/modules/biller-catalog/domain` | **88.69%** | 82.43% | 90.69% | **88.69%** | Passes (>= 70%) |
-| `src/modules/biller-catalog/application` | 97.95% | 88.57% | 100.00% | 97.87% | — |
-| `src/modules/biller-catalog/infrastructure` | 83.60% | 68.18% | 88.23% | 82.75% | — |
-| `src/modules/biller-catalog/api` | 98.64% | 71.05% | 91.66% | 98.57% | — |
-| `src/modules/fees-commissions/domain` | **93.46%** | 87.80% | 100.00% | **93.46%** | Passes (>= 70%) |
-| `src/modules/fees-commissions/application` | 98.21% | 95.91% | 100.00% | 98.11% | — |
-| `src/modules/fees-commissions/infrastructure` | 76.81% | 56.52% | 80.95% | 76.11% | — |
-| `src/modules/fees-commissions/api` | 100.00% | 81.25% | 100.00% | 100.00% | — |
-| `src/modules/fraud-checks/domain` | **100.00%** | 95.71% | 100.00% | **100.00%** | Passes (>= 70%) |
-| `src/modules/fraud-checks/application` | 90.00% | 83.78% | 100.00% | 89.74% | — |
-| `src/modules/fraud-checks/infrastructure` | 81.17% | 50.00% | 86.20% | 80.24% | — |
-| `src/modules/fraud-checks/api` | 100.00% | 75.00% | 100.00% | 100.00% | — |
-| `src/shared/security` (`AdminRoleGuard`) | 100.00% | 100.00% | 100.00% | 100.00% | Passes (>= 70%) |
-| `src/shared/money` & `src/shared/errors` | 100.00% | 96.55%+ | 100.00% | 100.00% | Passes (>= 70%) |
+- `npm run test:unit`: **34 suites passed, 159 tests passed** (full repo unit suite including `BrokerNotificationConsumer` & `BrokerReconciliationConsumer`)
+- `tests/e2e/biller-outage-resilience.test.ts`: **1 suite passed, 1 test passed** (isolates ElectroCo 503 outage -> `UNKNOWN` while AquaCo completes)
+- `config/jest.config.ts` threshold: `global: { lines: 70 }` and `./src/shared/**/*.ts: { lines: 70 }` (verified in CI with `RUN_DB_INTEGRATION=true`).
+- Student 2 domain coverage (last verified with live PostgreSQL `paylink-db` on `32718d5`):
+  - `src/modules/biller-catalog/domain`: **88.69%** lines (`>= 70%`)
+  - `src/modules/fees-commissions/domain`: **93.46%** lines (`>= 70%`)
+  - `src/modules/fraud-checks/domain`: **100.00%** lines (`>= 70%`)
+  - `src/shared/security` (`AdminRoleGuard`), `src/shared/money`, `src/shared/errors`: **100.00%** lines (`>= 70%`)
 
 ---
 
@@ -111,7 +97,7 @@ export interface FraudChecker {
 - **Canonical Chain Order:** `BlockedAccount` -> `VelocityCheck` -> `SingleTransactionBounds` -> `DailyLimit`, executed inside a transaction guarded by `pg_advisory_xact_lock(hashtext(customerId))`.
 
 ### D. Shared Audit Port (`AUDIT_LOGGER_PORT` in `src/shared/audit/audit-logger.port.ts`)
-Currently bound to `ConsoleAuditLogger` in Student 2 modules (ready to swap cleanly once Students 1 & 4 add the shared `audit_logs` Prisma adapter).
+Bound to [PrismaAuditLogger](../src/infrastructure/audit/prisma-audit-logger.ts) in all three Student 2 modules (persisting audit entries to `audit_logs`).
 
 ---
 

@@ -64,8 +64,7 @@ export class FraudChecksServiceImpl implements FraudChecker {
   constructor(
     @Inject(FRAUD_CHECKS_REPOSITORY)
     private readonly repo: FraudChecksRepositoryPort,
-    // TODO(audit): Swap ConsoleAuditLogger binding for shared DB audit_logs adapter
-    // inside a single transaction once Student 1/4 add the shared `audit_logs` table.
+    // Persists audit records via AUDIT_LOGGER_PORT (bound to PrismaAuditLogger in FraudChecksModule).
     @Inject(AUDIT_LOGGER_PORT)
     private readonly auditLogger: AuditLoggerPort,
   ) {}

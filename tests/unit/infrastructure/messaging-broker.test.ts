@@ -7,6 +7,8 @@ import {
   RabbitMqMessageBroker,
 } from "../../../src/infrastructure/messaging";
 import { BrokerPaymentEventPublisher } from "../../../src/modules/payment-processing/infrastructure/broker-payment-event-publisher";
+import { BrokerNotificationConsumer } from "../../../src/modules/notifications/infrastructure/broker-notification-consumer";
+import { BrokerReconciliationConsumer } from "../../../src/modules/reconciliation/infrastructure/broker-reconciliation-consumer";
 
 function sampleCompletedEvent(id = "evt-1"): PayLinkDomainEvent {
   return {
@@ -128,5 +130,34 @@ describe("Message Broker & Event-Driven Messaging", () => {
     await broker.close();
     expect(fakeChannel.close).toHaveBeenCalledTimes(1);
     expect(fakeConnection.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("delivers payment events via InMemoryMessageBroker to Notifications and Reconciliation consumers idempotently", async () => {
+    const broker = new InMemoryMessageBroker();
+    const consumePaymentEvent = jest.fn().mockResolvedValue(undefined);
+    const notificationConsumer = new BrokerNotificationConsumer(
+      { consumePaymentEvent, poll: jest.fn().mockResolvedValue(undefined) },
+      broker,
+    );
+    const reconciliationConsumer = new BrokerReconciliationConsumer(broker);
+
+    await notificationConsumer.onModuleInit();
+    await reconciliationConsumer.onModuleInit();
+
+    const event = sampleCompletedEvent("evt-dual-1");
+    await broker.publish(event.eventType, event);
+    // Duplicate delivery of same eventId must be deduplicated by reconciliation consumer
+    await broker.publish(event.eventType, event);
+
+    expect(consumePaymentEvent).toHaveBeenCalledTimes(2);
+    expect(consumePaymentEvent).toHaveBeenCalledWith(event);
+    expect(reconciliationConsumer.getObservedEvents()).toEqual([
+      {
+        eventId: "evt-dual-1",
+        eventType: "payment.completed",
+        paymentId: "PAY-1",
+        occurredAt: "2026-12-17T00:00:00.000Z",
+      },
+    ]);
   });
 });

@@ -1,18 +1,23 @@
 # PayLink Web UI (`./web`)
 
-Minimal React + Vite + TypeScript + Tailwind CSS UI for the PayLink bill-payment backend.
+Consumer-facing React + Vite + TypeScript + Tailwind CSS web app for PayLink bill payments.
 
-## Views
-1. **Catalog & Inquiry:** Loads `GET /api/v1/billers`, renders dynamic input fields from `inputFields` metadata, and validates inquiries via `POST /api/v1/billers/services/:serviceId/validate`.
-2. **Payments & Idempotency:** Submits `POST /api/v1/payments` with `Idempotency-Key` generation/override, supports `GET /api/v1/payments/:paymentId`, and renders RFC 7807 Problem Details errors.
-3. **System Health & Docs:** Displays live `GET /health` status (`UP` / `DOWN`), explicit manual Mock Mode toggle (off by default, no auto-fallback), and `/api/docs` Swagger link.
+## Features
+1. **Pay a Bill:** Live biller selection (`GET /api/v1/billers`), 3-step checkout (`Details` -> `POST /api/v1/inquiries` bill summary -> `POST /api/v1/payments` with automatic `Idempotency-Key`), and explicit **Demo Checkout** fallback only on `404`/offline errors or when Demo Mode is enabled in Preferences.
+2. **Activity & Receipts:** Local receipt history (`Paid` vs. `Demo` badges), clickable printable receipts, live status refresh (`GET /api/v1/payments/:paymentId`), and Payment ID lookup.
+3. **Preferences:** Subtle header settings modal with live `/health` status, manual Demo Mode toggle, and `/api/docs` link.
 
 ## Running
 ```bash
 # Terminal 1: Backend (:3000)
-npm run dev
+npm run dev        # development watch mode (or: npm run build && npm start)
 
 # Terminal 2: Web UI (:5173, proxies /api and /health -> http://localhost:3000)
 npm --prefix web install
 npm --prefix web run dev
+```
+
+## Building
+```bash
+npm --prefix web run build
 ```

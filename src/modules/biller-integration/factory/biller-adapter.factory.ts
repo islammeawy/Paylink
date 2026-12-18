@@ -1,5 +1,6 @@
 import { AquaCoAdapter } from "../adapters/aquaco.adapter";
 import { ElectroCoAdapter } from "../adapters/electroco.adapter";
+import { NetCoAdapter } from "../adapters/netco.adapter";
 import { TopUpNetAdapter } from "../adapters/topupnet.adapter";
 import type { BillerAdapterPort } from "../ports";
 import type {
@@ -30,6 +31,8 @@ export class BillerAdapterFactory {
         return new AquaCoAdapter({ baseUrl: aquaBase });
       case "TOPUPNET":
         return new TopUpNetAdapter({ baseUrl: topUpBase });
+      case "NETCO":
+        return new NetCoAdapter();
       default:
         throw new Error(`Unsupported biller: ${billerCode}`);
     }

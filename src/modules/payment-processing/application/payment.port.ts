@@ -30,7 +30,31 @@ export interface PaymentDto {
   message?: string;
 }
 
+export interface CreateInquiryCommand {
+  customerId: string;
+  billerCode: string;
+  serviceCode: string;
+  billReference: string;
+  inputs: Record<string, string>;
+  amount?: string;
+}
+
+export interface BillInquiryDto {
+  id: string;
+  customerId: string;
+  billerCode: string;
+  serviceId: string;
+  serviceCode: string;
+  billReference: string;
+  billAmount: string;
+  feeAmount: string;
+  totalAmount: string;
+  expiresAt: string;
+}
+
 export interface PaymentService {
+  createInquiry(command: CreateInquiryCommand): Promise<BillInquiryDto>;
+  getInquiry(inquiryId: string): Promise<BillInquiryDto>;
   pay(command: PayBillCommand): Promise<PaymentDto>;
   getPayment(paymentId: string): Promise<PaymentDto>;
   resolveUnknown(

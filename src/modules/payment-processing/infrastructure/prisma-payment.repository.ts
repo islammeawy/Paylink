@@ -6,6 +6,7 @@ import { ConflictError, NotFoundError, ValidationError } from "../../../shared/e
 import { PaymentState } from "../domain";
 import { PAYMENT_EVENT_TYPES } from "../../../shared/events";
 import type {
+  CreateBillInquiryRecord,
   CreatePaymentRecord,
   IdempotencyAcquireResult,
   LockBillInquiryDto,
@@ -17,6 +18,50 @@ import type {
 @Injectable()
 export class PrismaPaymentRepository implements PaymentRepositoryPort {
   constructor(private readonly prisma: PrismaService) {}
+
+  async createBillInquiry(record: CreateBillInquiryRecord): Promise<LockBillInquiryDto> {
+    const created = await this.prisma.billInquiry.create({
+      data: {
+        customerId: record.customerId,
+        serviceId: record.serviceId,
+        billReference: record.billReference,
+        billAmount: record.billAmount,
+        feeAmount: record.feeAmount,
+        totalAmount: record.totalAmount,
+        expiresAt: record.expiresAt,
+      },
+    });
+
+    return {
+      id: created.id,
+      customerId: created.customerId,
+      serviceId: created.serviceId,
+      billReference: created.billReference,
+      billAmount: created.billAmount.toString(),
+      feeAmount: created.feeAmount.toString(),
+      totalAmount: created.totalAmount.toString(),
+      expiresAt: created.expiresAt,
+    };
+  }
+
+  async findBillInquiry(inquiryId: string): Promise<LockBillInquiryDto | null> {
+    const found = await this.prisma.billInquiry.findUnique({
+      where: { id: inquiryId },
+    });
+    if (!found) {
+      return null;
+    }
+    return {
+      id: found.id,
+      customerId: found.customerId,
+      serviceId: found.serviceId,
+      billReference: found.billReference,
+      billAmount: found.billAmount.toString(),
+      feeAmount: found.feeAmount.toString(),
+      totalAmount: found.totalAmount.toString(),
+      expiresAt: found.expiresAt,
+    };
+  }
 
   async acquireIdempotency(
     customerId: string,

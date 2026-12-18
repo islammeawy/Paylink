@@ -150,4 +150,57 @@ export class PrismaNotificationRepository implements NotificationRepositoryPort 
       data: { status, lastError: error ?? null },
     });
   }
+
+  async listNotifications(filter?: {
+    recipient?: string;
+    paymentId?: string;
+  }): Promise<NotificationLogRecord[]> {
+    const rows = await this.prisma.notificationLog.findMany({
+      where: {
+        ...(filter?.recipient ? { recipient: filter.recipient } : {}),
+        ...(filter?.paymentId ? { paymentId: filter.paymentId } : {}),
+      },
+      orderBy: [{ createdAt: "desc" }],
+      take: 50,
+    });
+    return rows.map((row) => this.toRecord(row));
+  }
+
+  async findNotification(notificationId: string): Promise<NotificationLogRecord | null> {
+    const row = await this.prisma.notificationLog.findUnique({
+      where: { id: notificationId },
+    });
+    return row ? this.toRecord(row) : null;
+  }
+
+  private toRecord(row: {
+    id: string;
+    paymentId: string | null;
+    channel: NotificationChannel;
+    recipient: string;
+    template: string;
+    payload: Prisma.JsonValue;
+    attempts: number;
+    status: NotificationLogRecord["status"];
+    lastError: string | null;
+  }): NotificationLogRecord {
+    const rawPayload = (row.payload ?? {}) as Record<string, unknown>;
+    const variables: Record<string, string> = {};
+    for (const [k, v] of Object.entries(rawPayload)) {
+      if (k !== "eventId" && k !== "eventOccurredAt" && v !== undefined && v !== null) {
+        variables[k] = String(v);
+      }
+    }
+    return {
+      notificationId: row.id,
+      paymentId: row.paymentId ?? "",
+      channel: row.channel,
+      recipient: row.recipient,
+      template: row.template as NotificationLogRecord["template"],
+      variables,
+      attempts: row.attempts,
+      status: row.status,
+      lastError: row.lastError ?? undefined,
+    };
+  }
 }

@@ -34,7 +34,19 @@ export interface CreatePaymentRecord {
   failureReason?: string;
 }
 
+export interface CreateBillInquiryRecord {
+  customerId: string;
+  serviceId: string;
+  billReference: string;
+  billAmount: string;
+  feeAmount: string;
+  totalAmount: string;
+  expiresAt: Date;
+}
+
 export interface PaymentRepositoryPort {
+  createBillInquiry(record: CreateBillInquiryRecord): Promise<LockBillInquiryDto>;
+  findBillInquiry(inquiryId: string): Promise<LockBillInquiryDto | null>;
   acquireIdempotency(
     customerId: string,
     idempotencyKey: string,

@@ -201,7 +201,7 @@ export default tseslint.config(
     },
   },
   {
-    ignores: ["node_modules/**", "dist/**", "coverage/**"],
+    ignores: ["node_modules/**", "dist/**", "coverage/**", "web/**", "web/dist/**"],
   },
   {
     ignores: ["mock-billers/**/*.cjs"],

@@ -14,6 +14,7 @@ import {
   PaymentRetryWorker,
   PaymentServiceImpl,
 } from "./application";
+import { InquiryController } from "./api/inquiry.controller";
 import { PaymentController } from "./api/payment.controller";
 import {
   BrokerPaymentEventPublisher,
@@ -21,7 +22,7 @@ import {
 } from "./infrastructure";
 
 @Module({
-  controllers: [PaymentController],
+  controllers: [PaymentController, InquiryController],
   imports: [
     DatabaseModule,
     MessagingModule,

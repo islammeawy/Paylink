@@ -139,7 +139,7 @@ npm run perf:payments
 
 ## Team & Roles
 
-- **Student 2 (Business Rules & Configuration):** Eng. Youssef Ansary — `biller-catalog`, `fees-commissions` (Strategy), `fraud-checks` (Chain of Responsibility), `shared/`
+- **Student 2 (Business Rules & Configuration):** `biller-catalog`, `fees-commissions` (Strategy), `fraud-checks` (Chain of Responsibility), `shared/`
 - **Student 3 (Payment Execution & Notifications):** `payment-processing` (State), `notifications`
 - **Student 4 (Biller Integration & Reconciliation):** `biller-integration` (Adapter & Factory, ElectroCo v2), `reconciliation`
 - **Student 1 (Accounts, Wallet & Foundation):** `accounts-wallet`, `audit_logs`, initial Docker/CI/Prisma setup

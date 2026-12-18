@@ -7,6 +7,7 @@ export {
 } from "./reconciliation.port";
 export {
   RECONCILIATION_REPOSITORY,
+  type ObservedReconciliationEventInput,
   type ReconciliationRepositoryPort,
   type StoredSettlementRecord,
 } from "./reconciliation.repository.port";

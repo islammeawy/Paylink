@@ -9,7 +9,11 @@ import type { PaymentEventPublisherPort } from "../application";
 /**
  * Broker-backed PaymentEventPublisherPort implementation.
  * Publishes domain events to the configured MessageBrokerPort (RabbitMQ in Compose,
- * in-memory bus in isolated test environments) while keeping an inspectable log.
+ * in-memory bus in isolated test environments).
+ *
+ * Outbox replay guarantee: committed `outbox_events` rows in PostgreSQL remain
+ * `PENDING` if broker publishing fails before acknowledgment, allowing
+ * `NotificationWorker` / outbox replay to redeliver without silent event loss.
  */
 @Injectable()
 export class BrokerPaymentEventPublisher implements PaymentEventPublisherPort {
@@ -21,8 +25,8 @@ export class BrokerPaymentEventPublisher implements PaymentEventPublisherPort {
   ) {}
 
   async publish(event: PayLinkDomainEvent): Promise<void> {
-    this.publishedEvents.push(event);
     await this.broker.publish(event.eventType, event);
+    this.publishedEvents.push(event);
   }
 
   async publishAll(events: readonly PayLinkDomainEvent[]): Promise<void> {

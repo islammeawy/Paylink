@@ -16,6 +16,7 @@ import {
   PaymentStateMachine,
 } from "../../../src/modules/payment-processing/domain";
 import type {
+  CreateBillInquiryRecord,
   CreatePaymentRecord,
   DueRetryAttemptDto,
   IdempotencyAcquireResult,
@@ -65,6 +66,7 @@ interface StoredIdempotency {
 
 class InMemoryPaymentRepository implements PaymentRepositoryPort {
   readonly payments = new Map<string, PaymentRecordDto>();
+  readonly inquiries = new Map<string, LockBillInquiryDto>();
   readonly histories = new Map<string, Array<{ fromState: PaymentState; toState: PaymentState }>>();
   readonly idempotency = new Map<string, StoredIdempotency>();
   readonly retrySchedule: Array<{ paymentId: string; scheduledAt: Date }> = [];
@@ -74,6 +76,25 @@ class InMemoryPaymentRepository implements PaymentRepositoryPort {
   createPaymentCount = 0;
   private sequence = 0;
   private readonly claimedCallbacks = new Set<string>();
+
+  async createBillInquiry(record: CreateBillInquiryRecord): Promise<LockBillInquiryDto> {
+    const inquiry: LockBillInquiryDto = {
+      id: `inq-${++this.sequence}`,
+      customerId: record.customerId,
+      serviceId: record.serviceId,
+      billReference: record.billReference,
+      billAmount: record.billAmount,
+      feeAmount: record.feeAmount,
+      totalAmount: record.totalAmount,
+      expiresAt: record.expiresAt,
+    };
+    this.inquiries.set(inquiry.id, inquiry);
+    return inquiry;
+  }
+
+  async findBillInquiry(inquiryId: string): Promise<LockBillInquiryDto | null> {
+    return this.inquiries.get(inquiryId) ?? null;
+  }
 
   async claimBillerCallback(
     billerCode: string,

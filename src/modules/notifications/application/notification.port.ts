@@ -50,9 +50,19 @@ export interface NotificationRepositoryPort {
     status: "SENT" | "FAILED" | "UNDELIVERED",
     error?: string,
   ): Promise<void>;
+  listNotifications?(filter?: {
+    recipient?: string;
+    paymentId?: string;
+  }): Promise<NotificationLogRecord[]>;
+  findNotification?(notificationId: string): Promise<NotificationLogRecord | null>;
 }
 
 export interface NotificationService {
   consumePaymentEvent(event: PayLinkDomainEvent): Promise<void>;
   poll(): Promise<void>;
+  listNotifications?(filter?: {
+    recipient?: string;
+    paymentId?: string;
+  }): Promise<NotificationLogRecord[]>;
+  getNotification?(notificationId: string): Promise<NotificationLogRecord>;
 }

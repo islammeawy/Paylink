@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { Inject, Injectable } from "@nestjs/common";
+import { NotFoundError } from "../../../shared/errors";
 import {
   PAYMENT_EVENT_TYPES,
   type PayLinkDomainEvent,
@@ -82,6 +83,30 @@ export class NotificationServiceImpl implements NotificationService {
         );
       }
     }
+  }
+
+  async listNotifications(filter?: {
+    recipient?: string;
+    paymentId?: string;
+  }) {
+    if (!this.repository.listNotifications) {
+      return [];
+    }
+    return this.repository.listNotifications(filter);
+  }
+
+  async getNotification(notificationId: string) {
+    const found = this.repository.findNotification
+      ? await this.repository.findNotification(notificationId)
+      : null;
+    if (!found) {
+      throw new NotFoundError(
+        "Notification not found",
+        "NOTIFICATION_NOT_FOUND",
+        { notificationId },
+      );
+    }
+    return found;
   }
 
   private mapEvent(

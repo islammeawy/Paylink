@@ -25,6 +25,8 @@ import {
   type PaymentRepositoryPort,
 } from "./payment.repository.port";
 import type {
+  BillInquiryDto,
+  CreateInquiryCommand,
   PayBillCommand,
   PaymentDto,
   PaymentService,
@@ -48,6 +50,120 @@ export class PaymentServiceImpl implements PaymentService {
     @Inject(PAYMENT_EVENT_PUBLISHER_PORT)
     private readonly eventPublisher: PaymentEventPublisherPort,
   ) {}
+
+  async createInquiry(command: CreateInquiryCommand): Promise<BillInquiryDto> {
+    await this.wallet.findAccount(command.customerId);
+
+    const service = await this.catalog.getServiceConfigByCode(
+      command.billerCode,
+      command.serviceCode,
+    );
+
+    const initialCheck = await this.catalog.validatePaymentInput({
+      serviceId: service.serviceId,
+      inputs: command.inputs,
+      amount: command.amount,
+    });
+    if (!initialCheck.valid) {
+      throw new ValidationError(
+        "Payment inputs do not satisfy the biller service requirements",
+        "INVALID_PAYMENT_INPUT",
+        { errors: initialCheck.errors ?? [] },
+      );
+    }
+
+    const outcome = await this.biller.inquire({
+      billerCode: service.billerCode,
+      billReference: command.billReference,
+    });
+    if (outcome.billerStatus === "NOT_FOUND") {
+      throw new NotFoundError(
+        "Bill reference was not found at biller",
+        "BILL_REFERENCE_NOT_FOUND",
+        { billerCode: service.billerCode, billReference: command.billReference },
+      );
+    }
+    if (outcome.billerStatus === "PAID") {
+      throw new ConflictError(
+        "Bill is already paid",
+        "BILL_ALREADY_PAID",
+        { billerCode: service.billerCode, billReference: command.billReference },
+      );
+    }
+
+    const billAmount =
+      command.amount !== undefined && command.amount.trim() !== ""
+        ? command.amount.trim()
+        : outcome.billAmount;
+
+    if (!command.amount?.trim()) {
+      const amountCheck = await this.catalog.validatePaymentInput({
+        serviceId: service.serviceId,
+        inputs: command.inputs,
+        amount: billAmount,
+      });
+      if (!amountCheck.valid) {
+        throw new ValidationError(
+          "Biller returned an amount outside the allowed service bounds",
+          "INVALID_BILL_AMOUNT",
+          { errors: amountCheck.errors ?? [] },
+        );
+      }
+    }
+
+    const fee = await this.fees.calculateFee({
+      billerId: service.billerId,
+      serviceId: service.serviceId,
+      billAmount,
+    });
+
+    const created = await this.payments.createBillInquiry({
+      customerId: command.customerId,
+      serviceId: service.serviceId,
+      billReference: command.billReference,
+      billAmount: fee.billAmount,
+      feeAmount: fee.feeAmount,
+      totalAmount: fee.totalAmount,
+      expiresAt: new Date(Date.now() + 15 * 60 * 1000),
+    });
+
+    return {
+      id: created.id,
+      customerId: created.customerId,
+      billerCode: service.billerCode,
+      serviceId: service.serviceId,
+      serviceCode: service.serviceCode,
+      billReference: created.billReference,
+      billAmount: created.billAmount,
+      feeAmount: created.feeAmount,
+      totalAmount: created.totalAmount,
+      expiresAt: created.expiresAt.toISOString(),
+    };
+  }
+
+  async getInquiry(inquiryId: string): Promise<BillInquiryDto> {
+    const found = await this.payments.findBillInquiry(inquiryId);
+    if (!found) {
+      throw new NotFoundError(
+        "Bill inquiry not found",
+        "BILL_INQUIRY_NOT_FOUND",
+        { inquiryId },
+      );
+    }
+    const service = await this.catalog.getServiceConfig(found.serviceId);
+    return {
+      id: found.id,
+      customerId: found.customerId,
+      billerCode: service.billerCode,
+      serviceId: found.serviceId,
+      serviceCode: service.serviceCode,
+      billReference: found.billReference,
+      billAmount: found.billAmount,
+      feeAmount: found.feeAmount,
+      totalAmount: found.totalAmount,
+      expiresAt: found.expiresAt.toISOString(),
+    };
+  }
 
   async pay(command: PayBillCommand): Promise<PaymentDto> {
     const idempotencyKey = command.idempotencyKey.trim();

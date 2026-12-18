@@ -1,6 +1,7 @@
 import { Module } from "@nestjs/common";
 import { DatabaseModule } from "../../infrastructure/database/database.module";
 import { MessagingModule } from "../../infrastructure/messaging";
+import { NotificationController } from "./api/notification.controller";
 import {
   NOTIFICATION_DELIVERY_PORT,
   NOTIFICATION_REPOSITORY,
@@ -13,6 +14,7 @@ import { ConsoleNotificationDelivery } from "./infrastructure/console-notificati
 import { PrismaNotificationRepository } from "./infrastructure/prisma-notification.repository";
 
 @Module({
+  controllers: [NotificationController],
   imports: [DatabaseModule, MessagingModule],
   providers: [
     PrismaNotificationRepository,

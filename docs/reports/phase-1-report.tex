@@ -1,0 +1,105 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage{fontspec}
+\setmainfont{Latin Modern Roman}
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{booktabs,longtable,array}
+\usepackage{fancyhdr,lastpage}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+\hypersetup{colorlinks=true,linkcolor=blue,urlcolor=blue}
+\pagestyle{fancy}\fancyhf{}\lhead{PayLink — Phase 1}\rhead{Architecture Report}\cfoot{\thepage\ of \pageref{LastPage}}
+\newcommand{\need}{\textcolor{red}{[NEEDS VERIFICATION]}}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\begin{document}
+\begin{titlepage}\centering
+{\Huge\bfseries PayLink\par}\vspace{0.5cm}
+{\Large Phase 1 Architecture Report\par}\vspace{1.5cm}
+{\large Advanced Software Engineering\par}\vfill
+\begin{tabular}{rl}
+Milestone: & \code{phase-1} (\code{f83842e})\\
+Repository: & \url{https://github.com/islammeawy/Paylink}\\
+Submission date: & 25 November 2026 (target recorded in the SRS)\\
+Team: & Students 1--4; roles documented in the Markdown report\\
+Instructor/TA: & \need
+\end{tabular}
+\vfill
+\textit{Historical snapshot: claims are limited to the repository at \code{f83842e}.}
+\end{titlepage}
+\tableofcontents\newpage
+\section*{Abstract}\addcontentsline{toc}{section}{Abstract}
+PayLink is specified as a backend for Egyptian utility bill payment from a digital wallet. Phase 1 establishes the requirements baseline, NestJS modular-monolith direction, hexagonal boundaries, payment lifecycle, initial PostgreSQL/Prisma data model, API intentions and quality strategy. It is not a retrospective claim that later wallet, broker or reconciliation implementation already existed.
+
+\section{Executive Summary and Problem Statement}
+The system bridges customers and agents with heterogeneous billers. Its central risks are duplicate or lost funds, incompatible protocols and ambiguous external outcomes. The Phase 1 design therefore proposes holds before biller dispatch, deterministic payment states, idempotency, exact decimal values, adapters and reconciliation. The milestone delivers architecture, requirements, diagrams, catalog/fee/fraud foundations and State-pattern wiring; final wallet and messaging implementation is later work.
+
+\section{Functional and Non-functional Requirements}
+The SRS defines US-01--US-28: registration, KYC, wallet/ledger, catalog and inquiries, payment, idempotency, state transitions, biller adapters/callbacks, fees/promotions, commission, fraud, support, notifications, runtime administration, audit, reconciliation, refunds and statistics. Non-functional requirements include exact decimal arithmetic, ledger invariants, fault isolation, auditability, modularity and automated testing. Recorded targets of 100 payments/s for 60 seconds, p95 \(\leq 500\) ms, zero double charge and 70\% domain coverage are requirements, not Phase 1 results.
+
+\section{Scope, Use Cases and Financial Hard Cases}
+In scope are customer/agent payment, inquiry, fees, fraud, wallet/ledger foundations, administration, notifications and reconciliation design. Real interbank clearing, physical POS drivers, production messaging gateways and frontend polish are out of scope. The principal hard case is a biller timeout: transition to \texttt{Unknown}, retain the hold and never refund until evidence proves refusal. Other cases are duplicate requests, insufficient funds, refusal compensation, concurrency, notification failure and fee binding.
+
+\section{Hexagonal Architecture}
+The intended dependency direction is controllers \(\rightarrow\) application services \(\rightarrow\) domain policies, with outbound ports implemented by Prisma, biller and messaging adapters.
+\begin{center}
+\begin{tikzpicture}[node distance=1.2cm,>=Latex,box/.style={draw,rounded corners,align=center,minimum width=3.2cm,minimum height=0.8cm}]
+\node[box] (client) {Customer / Agent / Admin};
+\node[box,right=of client] (http) {HTTP controllers};
+\node[box,right=of http] (app) {Application services};
+\node[box,right=of app] (domain) {Domain entities\\and policies};
+\node[box,below=of app] (ports) {Outbound ports};
+\node[box,below left=of ports] (db) {Prisma / PostgreSQL};
+\node[box,below=of ports] (biller) {Biller adapters};
+\node[box,below right=of ports] (msg) {Messaging adapters};
+\draw[->] (client)--(http)--(app)--(domain);
+\draw[->] (app)--(ports);
+\draw[->] (ports)--(db);\draw[->] (ports)--(biller);\draw[->] (ports)--(msg);
+\end{tikzpicture}
+\end{center}
+\begin{figure}[h]\centering\caption{Phase 1 hexagonal boundary.}\end{figure}
+
+\section{Modules and Ownership}
+\begin{longtable}{p{0.25\textwidth}p{0.62\textwidth}}
+\toprule Module & Phase 1 evidence\\\midrule
+Biller Catalog & Catalog domain/application/Prisma adapter and controllers.\\
+Fees and Commissions & Fee strategies, configuration, promotions and admin controller.\\
+Fraud Checks & Blocked, velocity, bounds and daily-limit chain handlers.\\
+Payment Processing & Ports, stubs, State pattern, module wiring and tests; not final persistence.\\
+Accounts and Wallet & Reserved boundaries and ports; final implementation is later.\\
+Biller Integration / Notifications / Reconciliation & Reserved ports/directories and requirements; later implementation is excluded.\\
+\bottomrule
+\end{longtable}
+
+\section{Planned Design Patterns}
+\textbf{Strategy} separates fixed, percentage-minimum and tiered fee rules. \textbf{Chain of Responsibility} orders Blocked \(\rightarrow\) Velocity \(\rightarrow\) Bounds \(\rightarrow\) Daily Limit. \textbf{State} models exactly Initiated, FundsHeld, SentToBiller, Completed, Failed, Unknown, Refunded and Rejected; Completed, Rejected and Refunded are terminal.
+\begin{center}
+\begin{tikzpicture}[node distance=1.25cm,>=Latex,st/.style={draw,rounded corners,align=center,minimum width=2.2cm}]
+\node[st] (i) {Initiated};\node[st,right=of i] (h) {FundsHeld};\node[st,right=of h] (s) {SentToBiller};
+\node[st,below left=of s] (c) {Completed};\node[st,below=of s] (u) {Unknown};\node[st,below right=of s] (f) {Failed};\node[st,right=of f] (r) {Refunded};
+\draw[->](i)--(h)--(s); \draw[->](s)--(c); \draw[->](s)--(u); \draw[->](s)--(f); \draw[->](u)--(c); \draw[->](u)--(f); \draw[->](f)--(r);
+\end{tikzpicture}
+\end{center}
+\begin{figure}[h]\centering\caption{Phase 1 payment lifecycle.}\end{figure}
+
+\section{Initial PostgreSQL/Prisma ERD and Data Model}
+The initial model covers users, wallets, payments, inquiries, idempotency keys, billers, services, fee configurations, promotions, ledger transactions and entries, payment history, fraud blocks, velocity attempts, audit logs, refunds, settlements and notifications. Monetary columns are designed as \texttt{DECIMAL(18,4)}. The authoritative sources are \code{docs/design/er-diagram.mmd}, the Prisma schema and the Phase 1 migration.
+
+\section{Initial API and Swagger Contract}
+The controllers and design material establish catalog discovery, inquiry validation, fee preview, administrative updates and fraud configuration. Payment requests are designed to carry customer, wallet, inquiry, bill reference, inputs and an idempotency key. Exact endpoint completeness at this historical tag is \need; later final endpoints must not be back-projected into Phase 1.
+
+\section{Git Workflow and Quality Strategy}
+The repository uses the \code{phase-1} tag, later merge-based development, pull-request templates, GitHub Actions, ESLint, TypeScript and Jest. The intended quality strategy is unit-testable domain logic, adapter isolation, Prisma integration tests and HTTP E2E tests. Phase 1 execution results are \need.
+
+\section{Architectural Decisions and Assumptions}
+ADR-001 accepts a modular monolith with hexagonal modules. Other assumptions are two-phase funds, safe \texttt{Unknown}, exact decimals, table ownership and replaceable external adapters. This report was reconstructed from the Phase 1 tag and explicitly excludes final wallet transactions, advisory locks, RabbitMQ, outbox polling, PrismaAuditLogger, final admin APIs and benchmark results.
+
+\section*{References}\addcontentsline{toc}{section}{References}
+\begin{itemize}
+\item Git tag \code{phase-1}, commit \code{f83842e}.
+\item \code{docs/requirements.md}, \code{docs/design/*.mmd}, \code{docs/patterns/*.md}.
+\item \code{docs/adr/ADR-001-modular-monolith.md}.
+\item \code{config/jest.config.ts}, \code{.github/workflows/ci.yml}, Prisma schema and migration.
+\end{itemize}
+\end{document}

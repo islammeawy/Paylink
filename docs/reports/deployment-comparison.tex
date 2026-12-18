@@ -1,0 +1,50 @@
+\documentclass[8pt,a4paper]{article}
+\usepackage[a4paper,margin=0.42in]{geometry}
+\usepackage{fontspec}\setmainfont{Arial}
+\usepackage{booktabs,tabularx,array,enumitem,hyperref,xcolor,fancyhdr}
+\usepackage{tikz}\usetikzlibrary{arrows.meta,positioning}
+\hypersetup{colorlinks=true,urlcolor=blue}
+\pagestyle{fancy}\fancyhf{}\lhead{PayLink Deployment Comparison}\rhead{Academic Summary}\cfoot{\thepage}
+\setlength{\parindent}{0pt}\setlength{\parskip}{2pt}
+\renewcommand{\arraystretch}{0.92}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\begin{document}
+\begin{center}
+{\Large\bfseries PayLink Deployment Comparison}\\[-1pt]
+\textit{University project — evidence-based one-page architecture recommendation}\\[-1pt]
+\small Local Compose is implemented; EC2 and ECS/Fargate are proposed architectures, not current deployments.
+\end{center}
+
+\textbf{Repository evidence.} The inspected \texttt{docker-compose.yml} defines six services: API \texttt{app}, PostgreSQL 17, RabbitMQ 3-management, and ElectroCo/AquaCo/TopUpNet mock billers. Published ports are 3000, 5432, 5672/15672 and 4001--4003. The API waits for database/broker health, runs \texttt{prisma migrate deploy}, checks PostgreSQL at startup, exposes \texttt{GET /health}, and shuts Prisma down cleanly. PostgreSQL persists to named volume \texttt{postgres\_data}; all services restart unless stopped and define health checks. Demo credentials are present in Compose; \texttt{.env} is ignored but no secret manager is configured. The referenced performance script is absent from this checkout.
+
+\begin{center}
+\begin{tikzpicture}[node distance=0.65cm,>=Latex,box/.style={draw,rounded corners,minimum width=1.5cm,minimum height=.38cm,align=center,font=\scriptsize}]
+\node[box](u){Client};\node[box,right=of u](a){API :3000};\node[box,below left=of a](d){Postgres\\volume};\node[box,below=of a](m){RabbitMQ};\node[box,below right=of a](b){3 mock\\billers};
+\draw[->](u)--(a);\draw[->](a)--(d);\draw[->](a)--(m);\draw[->](a)--(b);
+\end{tikzpicture}
+\end{center}
+\vspace{-4pt}
+
+\scriptsize
+\begin{tabularx}{\textwidth}{@{}p{0.14\textwidth}YYY@{}}
+\toprule
+\textbf{Criterion} & \textbf{Local Docker Compose} & \textbf{Cloud VM — AWS EC2} & \textbf{Managed — AWS ECS Fargate}\\
+\midrule
+Architecture & Six containers on one host; named PostgreSQL volume, RabbitMQ and mock billers. \textbf{Implemented.} & One Linux EC2 host initially runs Compose; EBS, reverse proxy/HTTPS and restricted security group. \textbf{Proposed.} & ECS tasks behind ALB; RDS PostgreSQL; Amazon MQ-compatible broker; CloudWatch and Secrets Manager. \textbf{Proposed.}\\
+Cost & \textbf{\$0 incremental cloud cost}; hardware, power and Internet excluded. & \textbf{\$20--45/month estimate}: small ARM VM + 30--50 GB gp3; transfer, backups and monitoring excluded. & \textbf{\$75--160/month estimate}: one small task, ALB, single-AZ small RDS, small broker and few secrets; NAT, transfer, backups, taxes and support excluded.\\
+Scalability & Single-node; vertical only. & Manual resize or extra hosts; Compose is not an autoscaler. & Independent task scaling and rolling replacement; data services scale separately.\\
+Availability & Developer hardware/network; no HA/DR. & One VM is an SPOF; EBS is persistence, not DR. & Better managed replacement and HA options; multi-AZ costs more.\\
+Operational effort & Lowest: \texttt{docker compose up -d --build}. & Medium: OS/Docker patches, TLS, firewall, backups, logs and rollback. & Highest setup: IAM, VPC, tasks, target groups and managed-service connectivity.\\
+Database / broker & Team operates PostgreSQL volume and RabbitMQ. & Same initially; EBS snapshots and restricted ports required. & RDS and Amazon MQ reduce maintenance but add service cost/vendor dependency.\\
+Security & Demo credentials and host-published ports; local use only. & Security groups, HTTPS, private DB/broker and secret injection required. & Private subnets, IAM task roles, Secrets Manager, TLS and CloudWatch; more IAM/VPC failure modes.\\
+Main risks & Hardware loss, \texttt{down -v}, exposed ports, no backups/HA. & VM outage, migration rollback, forgotten patches/backups, secret leakage. & Cost overruns, network/IAM mistakes, vendor dependency and migration gaps.\\
+\bottomrule
+\end{tabularx}
+
+\vspace{2pt}
+\textbf{Cost assumptions.} Estimates use us-east-1, Linux/ARM where available, 730 hours/month, one educational/demo environment, no free-tier credits, low public traffic, no NAT Gateway, no paid support and no taxes. They are planning ranges requiring verification in the \href{https://calculator.aws/}{AWS Pricing Calculator}. AWS pricing references: \href{https://aws.amazon.com/fargate/pricing/}{Fargate} bills requested vCPU/memory/storage; \href{https://aws.amazon.com/ebs/pricing/}{EBS gp3} bills provisioned GB-month plus optional performance; \href{https://aws.amazon.com/rds/postgresql/pricing/}{RDS PostgreSQL} bills instance-hours, storage, backups and transfer; \href{https://aws.amazon.com/amazon-mq/pricing/}{Amazon MQ} bills broker-hours, storage and transfer; \href{https://aws.amazon.com/elasticloadbalancing/pricing/}{ALB} bills hours and LCUs; \href{https://aws.amazon.com/secrets-manager/pricing/}{Secrets Manager} lists \$0.40 per secret-month plus API calls. Prices change by region, class and availability mode.
+
+\textbf{Risk and recommendation.} Local Compose is the reproducible development/integration choice but depends on local hardware and lacks disaster recovery. One EC2 VM is the economical externally reachable MVP option after adding HTTPS, secret injection and backups, but remains an SPOF. ECS/Fargate is appropriate when independent scaling, managed operations and stronger availability justify higher cost and IAM/VPC complexity. Use Local Compose for development and university demonstrations; use a single EC2 VM for low-cost demos; move to ECS/Fargate with managed database and messaging only for a production-oriented deployment. PayLink is \textbf{not currently deployed to AWS}.
+
+\textit{Sources inspected:} \texttt{Dockerfile}, \texttt{docker-compose.yml}, \texttt{.env.example}, \texttt{src/server.ts}, \texttt{src/app.controller.ts}, \texttt{PrismaService}, migrations, \texttt{.github/workflows/ci.yml}, and \texttt{docs/deployment-comparison-and-rollback.md}.
+\end{document}

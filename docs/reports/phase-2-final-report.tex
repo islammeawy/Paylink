@@ -1,0 +1,128 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage{fontspec}\setmainfont{Latin Modern Roman}
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{booktabs,longtable,array}
+\usepackage{fancyhdr,lastpage,hyperref,xcolor,listings}
+\usepackage{tikz}\usetikzlibrary{arrows.meta,positioning,shapes.geometric}
+\hypersetup{colorlinks=true,linkcolor=blue,urlcolor=blue}
+\pagestyle{fancy}\fancyhf{}\lhead{PayLink — Phase 2 Final}\rhead{Final Report}\cfoot{\thepage\ of \pageref{LastPage}}
+\newcommand{\need}{\textcolor{red}{[NEEDS VERIFICATION]}}
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\begin{document}
+\begin{titlepage}\centering
+{\Huge\bfseries PayLink\par}\vspace{0.5cm}
+{\Large Phase 2 Final Report\par}\vspace{1.5cm}
+{\large Advanced Software Engineering\par}\vfill
+\begin{tabular}{rl}
+Final milestone: & \code{final} (\code{60da090})\\
+Phase 1 baseline: & \code{phase-1} (\code{f83842e})\\
+Repository: & \url{https://github.com/islammeawy/Paylink}\\
+Submission date: & 18 December 2026\\
+Team ownership: & Students 1--4; ownership is summarized below\\
+Instructor/TA: & \need
+\end{tabular}
+\vfill
+\textit{Evidence-led report: implementation, recorded claims and fresh execution are distinguished.}
+\end{titlepage}
+\tableofcontents\newpage
+\section*{Abstract}\addcontentsline{toc}{section}{Abstract}
+Between \code{f83842e} and \code{60da090}, PayLink evolved from a modular architecture foundation into a substantially implemented NestJS modular monolith. The final source contains public ports, Prisma persistence, exact-decimal finance, payment idempotency, ledger integrity migrations, audit logging, admin APIs, biller adapters, RabbitMQ/outbox reliability, notifications, reconciliation and hard-case tests. Local audit execution was constrained by PostgreSQL being unavailable at \code{localhost:5432}; no verified performance benchmark is claimed.
+
+\section{Evolution and Final Architecture}
+\begin{longtable}{p{0.24\textwidth}p{0.64\textwidth}}
+\toprule Dimension & Final evidence\\\midrule
+Wallet & Wallet service, ledger/refund entities, Prisma repository and financial-integrity migrations.\\
+Payments & Persistent service, idempotency, callbacks, retries, controller and repository.\\
+Billers & ElectroCo, AquaCo and TopUpNet adapters, factory and mock server.\\
+Events & RabbitMQ AMQP broker, in-memory fallback and PostgreSQL outbox safety net.\\
+Audit / reconciliation & PrismaAuditLogger, audit\_logs, settlement matching and consumer.\\
+\bottomrule
+\end{longtable}
+The final diff contains 142 changed files and approximately 13,054 insertions and 1,605 deletions relative to Phase 1.
+
+\begin{center}
+\begin{tikzpicture}[node distance=1.0cm,>=Latex,box/.style={draw,rounded corners,align=center,minimum width=3.0cm,minimum height=.7cm}]
+\node[box] (c) {Clients};\node[box,right=of c] (api) {NestJS controllers};\node[box,right=of api] (a) {Application services};\node[box,right=of a] (p) {Public ports};
+\node[box,below left=of p] (w) {Wallet / ledger};\node[box,below=of p] (b) {Biller adapters};\node[box,below right=of p] (o) {Outbox / broker};
+\draw[->](c)--(api)--(a)--(p);\draw[->](p)--(w);\draw[->](p)--(b);\draw[->](p)--(o);
+\end{tikzpicture}
+\end{center}
+\begin{figure}[h]\centering\caption{Final module boundary and adapter direction.}\end{figure}
+
+\section{Exact Decimal Finance}
+The shared \code{Money} value object and \code{decimal.js} implement fixed, percentage-with-minimum and tiered fee strategies. Prisma monetary fields use \texttt{DECIMAL(18,4)}. ElectroCo v2 piaster conversion uses the money abstraction rather than floating-point multiplication. The implementation claim is source-traceable; it is not a performance claim.
+
+\section{Wallet Transactions, Locks and Audit}
+Wallet hold, capture and release run through PostgreSQL transactions. ADR-003 documents \code{SELECT FOR UPDATE} and advisory-lock coordination. Append-only ledger journals contain balanced entries; database triggers reject unbalanced journals and negative balances. \code{PrismaAuditLogger} writes \code{audit\_logs}, records actor/action/entity and old/new values, and hashes payloads with SHA-256. Unknown outcomes retain their holds.
+
+\begin{center}
+\begin{tikzpicture}[node distance=1.3cm,>=Latex,box/.style={draw,rounded corners,align=center,minimum width=2.7cm}]
+\node[box] (hold) {Hold transaction};\node[box,right=of hold] (call) {Biller call};\node[box,below right=of call] (cap) {Capture};\node[box,below left=of call] (rel) {Release};\node[box,below=of call] (unk) {UNKNOWN\\hold retained};
+\draw[->](hold)--(call);\draw[->](call)--node[right]{confirmed}(cap);\draw[->](call)--node[left]{refused}(rel);\draw[->](call)--node[right]{ambiguous}(unk);
+\end{tikzpicture}
+\end{center}
+\begin{figure}[h]\centering\caption{Wallet and ledger transaction flow.}\end{figure}
+
+\section{Runtime Administration and Patterns}
+\code{AdminRoleGuard} protects catalog, fee, fraud, retry and manual Unknown-resolution operations. Production requires \code{request.user.role == ADMIN}; the development header fallback is disabled in the production image. The implemented patterns are:
+\begin{itemize}
+\item Strategy: \code{FixedFeeStrategy}, \code{PercentageWithMinFeeStrategy}, \code{TieredFeeStrategy}.
+\item Chain of Responsibility: Blocked \(\rightarrow\) Velocity \(\rightarrow\) Bounds \(\rightarrow\) Daily Limit.
+\item State: persisted canonical lifecycle with terminal Completed, Rejected and Refunded states; Unknown is evidence-resolved.
+\end{itemize}
+
+\section{ADR-004: Dual-Reliability Messaging}
+Payment facts are committed to a PostgreSQL outbox and published to the \code{paylink.events} RabbitMQ topic exchange by \code{RabbitMqMessageBroker}. Durable notification and reconciliation consumers use separate queues. \code{NotificationWorker} polls the outbox as a safety net. Startup subscription retry/backoff and AMQP close/error resets are implemented. Reconciliation persists observed \code{eventId} values, making deduplication restart-safe. \code{InMemoryMessageBroker} is the test/fallback adapter.
+
+\begin{center}
+\begin{tikzpicture}[node distance=1.0cm,>=Latex,box/.style={draw,rounded corners,align=center,minimum width=2.7cm}]
+\node[box] (p) {Payment transaction};\node[box,right=of p] (o) {Outbox};\node[box,right=of o] (q) {RabbitMQ};\node[box,above right=of q] (n) {Notifications};\node[box,below right=of q] (r) {Reconciliation};
+\draw[->](p)--(o)--(q);\draw[->](q)--(n);\draw[->](q)--(r);\draw[->,dashed](o) to[bend left=25] node[above]{polling safety net} (n);
+\end{tikzpicture}
+\end{center}
+\begin{figure}[h]\centering\caption{RabbitMQ and outbox reliability flow.}\end{figure}
+
+\section{Final Data Model and Lifecycle}
+The final Prisma schema and migrations retain users, wallets, payments, inquiries, billers, services, fees, promotions, ledger journals/entries, state history and refunds, and wire idempotency, retry schedules, notifications, settlements, audit records and system configuration.
+\begin{center}
+\begin{tikzpicture}[node distance=1.0cm,>=Latex,st/.style={draw,rounded corners,align=center,minimum width=2.2cm}]
+\node[st](i){INITIATED};\node[st,right=of i](h){FUNDS\_HELD};\node[st,right=of h](s){SENT\_TO\_BILLER};
+\node[st,below left=of s](c){COMPLETED};\node[st,below=of s](u){UNKNOWN};\node[st,below right=of s](f){FAILED};\node[st,right=of f](r){REFUNDED};
+\draw[->](i)--(h)--(s);\draw[->](s)--(c);\draw[->](s)--(u);\draw[->](s)--(f);\draw[->](u)--(c);\draw[->](u)--(f);\draw[->](f)--(r);
+\end{tikzpicture}
+\end{center}
+\begin{figure}[h]\centering\caption{Final payment lifecycle.}\end{figure}
+
+\section{Testing and Quality Evidence}
+\begin{longtable}{p{0.32\textwidth}p{0.52\textwidth}}
+\toprule Command & Fresh audit result\\\midrule
+\code{npm run lint} & PASS.\\
+\code{npm run build} & PASS.\\
+\code{npm run test:unit} & PASS: 34 suites, 158 tests.\\
+\code{npm run test:integration} & 6 passed suites, 1 skipped; 12 passed tests, 5 skipped.\\
+\code{npm run test:e2e} & FAIL: 3 suites passed and 3 failed; 13 tests passed and 11 failed because Prisma could not reach \code{localhost:5432}.\\
+\code{npm run test:cov} & Coverage generated but command failed because of the same E2E failures.\\
+\bottomrule
+\end{longtable}
+Coverage artifact values from the audit are 75.48\% statements and 74.73\% lines. Jest enforces 70\% global lines and 70\% lines for \code{src/shared}. The requested 161 unit-test figure is not reproduced; 34 suites is verified and 161 is \need. A final-tag GitHub Actions result is \need.
+
+\section{Hard Cases and Biller Isolation}
+\code{biller-outage-resilience.test.ts} contains the ElectroCo HTTP 503 scenario: state Unknown, 102.50 EGP retained, and an independent AquaCo completion. The source assertion exists, but that test was not in the current passing set; execution is \need. \code{wallet-financial-hard-cases.test.ts} contains idempotency, timeout, admin resolution, concurrency and reconciliation cases and passed in the fresh E2E run. These are test-double scenarios, not live vendor benchmarks.
+
+\section{Performance Harness}
+\code{scripts/perf/payment-load.mjs} checks \code{/health}, sends configurable workloads, records RPS and p50/p95/p99, and fails on unreachable targets, zero success, excessive errors, low RPS or p95 above the threshold. The target is 100 payments/s for 60 seconds and p95 \(\leq 500\) ms. No completed execution evidence exists; benchmark results are \need.
+
+\section{Security, Review, AI Usage and Limitations}
+Idempotency hashes, callback deduplication, admin guards, HMAC verification, decimal arithmetic, database locks, ledger triggers, event deduplication, outbox replay and retry backoff provide the principal controls. The repository documents seven review findings fixed in closure work: persistent event deduplication, subscription retry/backoff, AMQP resets, outbox replay preservation, load-harness guards, audit/logging ordering and a broken link. Production authentication and atomic cross-module daily-limit reservation remain limited/deferred. \code{docs/prompt-log.md} records AI-assisted prompts and rejected unsafe suggestions. Contribution percentages, formal review metadata and instructor identity are \need.
+
+\section{Conclusion}
+The final tag implements the major Phase 1 objectives: modular public ports, exact-decimal finance, transactional wallet movement, deterministic states, biller isolation, audit records, resilient delivery and hard-case tests. It should be submitted with the evidence boundary stated plainly: local E2E/coverage were environment-blocked, 161 unit tests were not reproduced, and performance execution is unverified.
+
+\section*{References}\addcontentsline{toc}{section}{References}
+\begin{itemize}
+\item Git tags/commits: \code{phase-1=f83842e}; \code{final=60da090}.
+\item \code{docs/adr/ADR-001}--\code{ADR-004}; student handoff, architecture and prompt-log documents.
+\item \code{config/jest.config.ts}, \code{.github/workflows/ci.yml}, Prisma schema and migrations.
+\item \code{tests/e2e/biller-outage-resilience.test.ts}, \code{tests/e2e/wallet-financial-hard-cases.test.ts}, \code{scripts/perf/payment-load.mjs}.
+\end{itemize}
+\end{document}
